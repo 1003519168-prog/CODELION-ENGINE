@@ -11,7 +11,7 @@ permissions:
   id-token: write
 
 jobs:
-  # 1. Generate & Syntax-Check compiler/expand_cl.cpp + runtime stub
+  # 1. Generate & Syntax-Check compiler/expand_cl.cpp + WASM runtime
   prepare-source:
     runs-on: ubuntu-latest
     steps:
@@ -62,9 +62,16 @@ jobs:
           )JSON";
 
               std::ofstream sw(pwa_dir / "sw.js");
-              sw << R"JS(const CACHE = "codelion-pwa-v1";
+              sw << R"JS(const CACHE = "codelion-pwa-v4";
           const ASSETS = ["./", "./index.html", "./manifest.json"];
-          self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS))));
+          self.addEventListener("install", e => {
+            e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)));
+            self.skipWaiting();
+          });
+          self.addEventListener("activate", e => {
+            e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))));
+            self.clients.claim();
+          });
           self.addEventListener("fetch", e => e.respondWith(caches.match(e.request).then(r => r || fetch(e.request))));
           )JS";
 
@@ -89,7 +96,7 @@ jobs:
             </style>
           </head>
           <body>
-            <div id="canvas-wrap"><canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas></div>
+            <div id="canvas-wrap"><canvas id="canvas" oncontextmenu="event.preventDefault()"></canvas></div>
             <div id="key-bar">
               <input id="api-key-input" type="password" placeholder="Gemma AI Studio API key (saved locally)" />
               <button id="save-key-btn">Save Key</button>
@@ -396,7 +403,7 @@ jobs:
           name: codelion-export-android-arm64
           path: codelion-android-arm64.zip
 
-  # 5. Bake WASM, ALL Binaries, Android Export & Live Gemma Tutor into PWA & Deploy to Pages
+  # 5. Bake WASM, Binaries, Android Export, .cl Editor, Install Btn & Live Gemma Tutor into PWA & Deploy
   build-pwa-bundle:
     needs: [build-cli, build-wasm, export-android-cpp]
     runs-on: ubuntu-latest
@@ -432,11 +439,50 @@ jobs:
           rm -rf codelion-cli-linux codelion-cli-windows codelion-cli-macos android
           ls -lh
 
-      - name: Generate Darkslate PWA (WASM Canvas + Baked-In Downloads + Live Gemma Tutor)
+      - name: Generate Darkslate PWA (manifest.json + sw.js + icon.svg + IDE + Install Btn + Keyboard Fix)
         run: |
-          printf '{\n  "name": "CodeLion Engine",\n  "short_name": "CodeLion",\n  "start_url": "./index.html",\n  "display": "standalone",\n  "background_color": "#0F172A",\n  "theme_color": "#0F172A",\n  "orientation": "any",\n  "icons": []\n}\n' > dist-pwa/manifest.json
-          printf 'const CACHE="codelion-pwa-v2";self.addEventListener("install",e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(["./","./index.html","./manifest.json","./codelion.js","./codelion.wasm"]))));self.addEventListener("fetch",e=>e.respondWith(caches.match(e.request).then(r=>r||fetch(e.request))));\n' > dist-pwa/sw.js
+          mkdir -p dist-pwa
           touch dist-pwa/.nojekyll
+
+          cat <<'EOF' > dist-pwa/icon.svg
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192">
+            <rect width="192" height="192" rx="36" fill="#0F172A"/>
+            <text x="96" y="122" font-family="system-ui,sans-serif" font-size="96" font-weight="700" fill="#38BDF8" text-anchor="middle">CL</text>
+          </svg>
+          EOF
+
+          cat <<'EOF' > dist-pwa/manifest.json
+          {
+            "name": "CodeLion Engine",
+            "short_name": "CodeLion",
+            "start_url": "./index.html",
+            "display": "standalone",
+            "background_color": "#0F172A",
+            "theme_color": "#0F172A",
+            "orientation": "any",
+            "icons": [
+              { "src": "./icon.svg", "sizes": "192x192", "type": "image/svg+xml" },
+              { "src": "./icon.svg", "sizes": "512x512", "type": "image/svg+xml" }
+            ]
+          }
+          EOF
+
+          cat <<'EOF' > dist-pwa/sw.js
+          const CACHE = "codelion-pwa-v4";
+          const ASSETS = ["./", "./index.html", "./manifest.json", "./icon.svg"];
+          self.addEventListener("install", e => {
+            e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)));
+            self.skipWaiting();
+          });
+          self.addEventListener("activate", e => {
+            e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))));
+            self.clients.claim();
+          });
+          self.addEventListener("fetch", e => {
+            e.respondWith(caches.match(e.request).then(r => r || fetch(e.request)));
+          });
+          EOF
+
           cat <<'EOF' > dist-pwa/index.html
           <!DOCTYPE html>
           <html lang="en">
@@ -445,21 +491,29 @@ jobs:
             <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
             <meta name="theme-color" content="#0F172A" />
             <link rel="manifest" href="./manifest.json" />
+            <link rel="icon" href="./icon.svg" type="image/svg+xml" />
             <title>CodeLion — All-in-One PWA</title>
             <style>
               * { box-sizing: border-box; margin: 0; padding: 0; }
-              body { background: #0F172A; color: #F8FAFC; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; min-height: 100vh; padding: 16px; gap: 12px; }
-              #canvas-wrap { width: min(100vw - 32px, 1280px); aspect-ratio: 16 / 9; background: #1E293B; border: 1px solid #334155; border-radius: 8px; overflow: hidden; }
+              body { background: #0F172A; color: #F8FAFC; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; min-height: 100vh; padding: 12px; gap: 10px; }
+              header { width: min(100%, 1100px); display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+              header h1 { font-size: 1.1rem; color: #38BDF8; letter-spacing: 0.02em; }
+              #install-btn { background: #10B981; color: #0F172A; border: none; padding: 7px 14px; border-radius: 6px; font-weight: 700; cursor: pointer; display: none; }
+              .workspace { width: min(100%, 1100px); display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+              @media (max-width: 768px) { .workspace { grid-template-columns: 1fr; } }
+              #canvas-wrap { height: 320px; background: #1E293B; border: 1px solid #334155; border-radius: 8px; overflow: hidden; }
               canvas { width: 100%; height: 100%; display: block; }
-              .bar { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; width: min(100vw - 32px, 900px); }
+              .editor-wrap { display: flex; flex-direction: column; gap: 6px; height: 320px; }
+              #cl-editor { flex: 1; width: 100%; background: #1E293B; color: #F8FAFC; border: 1px solid #334155; border-radius: 8px; padding: 10px; font-family: ui-monospace, monospace; font-size: 0.9rem; resize: none; }
+              .bar { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; width: min(100%, 1100px); }
               .dl-btn { background: #1E293B; color: #38BDF8; border: 1px solid #334155; padding: 7px 14px; border-radius: 6px; text-decoration: none; font-size: 0.85rem; font-weight: 600; }
               .dl-btn:hover { background: #334155; }
               input, button { border-radius: 6px; font-size: 0.9rem; }
               input { background: #1E293B; color: #F8FAFC; border: 1px solid #334155; padding: 7px 10px; }
               button { background: #38BDF8; color: #0F172A; border: none; padding: 7px 14px; font-weight: 600; cursor: pointer; }
               #api-key-input { width: 250px; }
-              #tutor-box { width: min(100vw - 32px, 900px); background: #1E293B; border: 1px solid #334155; border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
-              #tutor-log { max-height: 220px; overflow-y: auto; font-size: 0.88rem; line-height: 1.45; display: flex; flex-direction: column; gap: 6px; }
+              #tutor-box { width: min(100%, 1100px); background: #1E293B; border: 1px solid #334155; border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+              #tutor-log { max-height: 150px; overflow-y: auto; font-size: 0.88rem; line-height: 1.45; display: flex; flex-direction: column; gap: 6px; }
               .msg-user { color: #38BDF8; }
               .msg-ai { color: #E2E8F0; white-space: pre-wrap; }
               #tutor-prompt { flex: 1; min-width: 200px; }
@@ -467,7 +521,23 @@ jobs:
             </style>
           </head>
           <body>
-            <div id="canvas-wrap"><canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas></div>
+            <header>
+              <h1>CodeLion Engine</h1>
+              <button id="install-btn">Install App</button>
+            </header>
+
+            <div class="workspace">
+              <div id="canvas-wrap"><canvas id="canvas" oncontextmenu="event.preventDefault()"></canvas></div>
+              <div class="editor-wrap">
+                <textarea id="cl-editor" spellcheck="false" placeholder="Write ConsciseLang (.cl) here...">player = entity("cube", color.slate, vec3(0, 1, 0))
+on_update:
+  if held("d"): move(player, vec3(0.1, 0, 0))</textarea>
+                <div class="bar" style="justify-content: flex-end; width: 100%;">
+                  <button id="save-cl-btn">Save .cl</button>
+                  <button id="send-cl-btn">Ask Tutor About Code</button>
+                </div>
+              </div>
+            </div>
 
             <div class="bar">
               <a class="dl-btn" href="./downloads/codelion-linux.zip" download>Linux CLI (.zip)</a>
@@ -492,8 +562,40 @@ jobs:
             <div class="meta">Powered by CodeLion Engine &bull; ConsciseLang (.cl) &bull; WebGL WASM</div>
 
             <script>
+              // Prevent Emscripten/WASM from hijacking keyboard input inside editor/inputs
+              ["keydown", "keyup", "keypress"].forEach(evt => {
+                window.addEventListener(evt, e => {
+                  if (e.target && (e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT")) {
+                    e.stopImmediatePropagation();
+                  }
+                }, true);
+              });
+
               var Module = { canvas: document.getElementById("canvas") };
               if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
+
+              let deferredPrompt = null;
+              const installBtn = document.getElementById("install-btn");
+              window.addEventListener("beforeinstallprompt", (e) => {
+                e.preventDefault();
+                deferredPrompt = e;
+                installBtn.style.display = "inline-block";
+              });
+              installBtn.addEventListener("click", async () => {
+                if (!deferredPrompt) return;
+                deferredPrompt.prompt();
+                await deferredPrompt.userChoice;
+                deferredPrompt = null;
+                installBtn.style.display = "none";
+              });
+
+              const editor = document.getElementById("cl-editor");
+              const CL_KEY = "codelion_last_cl";
+              const savedCl = localStorage.getItem(CL_KEY);
+              if (savedCl) editor.value = savedCl;
+              document.getElementById("save-cl-btn").addEventListener("click", () => {
+                localStorage.setItem(CL_KEY, editor.value);
+              });
 
               const K = "codelion_gemma_key";
               const keyInput = document.getElementById("api-key-input");
@@ -519,12 +621,12 @@ jobs:
                 log.scrollTop = log.scrollHeight;
               }
 
-              async function askTutor() {
-                const q = promptEl.value.trim();
+              async function askTutor(customPrompt) {
+                const q = (customPrompt ?? promptEl.value).trim();
                 const key = localStorage.getItem(K) || keyInput.value.trim();
                 if (!q) return;
                 if (!key) { appendMsg("msg-ai", "Please save your AI Studio API key first."); return; }
-                promptEl.value = "";
+                if (customPrompt === undefined) promptEl.value = "";
                 appendMsg("msg-user", "You: " + q);
                 try {
                   const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemma-3-27b-it:generateContent?key=${encodeURIComponent(key)}`, {
@@ -540,8 +642,11 @@ jobs:
                 }
               }
 
-              sendBtn.addEventListener("click", askTutor);
+              sendBtn.addEventListener("click", () => askTutor());
               promptEl.addEventListener("keydown", e => { if (e.key === "Enter") askTutor(); });
+              document.getElementById("send-cl-btn").addEventListener("click", () => {
+                askTutor("Review and improve this ConsciseLang (.cl) code:\n\n" + editor.value);
+              });
             </script>
             <script async src="./codelion.js"></script>
           </body>
