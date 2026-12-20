@@ -1,5 +1,5 @@
 name: CodeLion Engine — Complete All-in-One PWA & Pages Deploy
-#easteregg
+
 on:
   push:
     branches: [ main ]
@@ -11,7 +11,6 @@ permissions:
   id-token: write
 
 jobs:
-  # 1. Generate & Syntax-Check compiler/expand_cl.cpp + WASM runtime
   prepare-source:
     runs-on: ubuntu-latest
     steps:
@@ -300,7 +299,6 @@ jobs:
             CMakeLists.txt
             examples/main.cl
 
-  # 2. Build Native CodeLion Binaries (Linux, Windows, macOS)
   build-cli:
     needs: prepare-source
     strategy:
@@ -331,7 +329,6 @@ jobs:
           name: codelion-cli-${{ matrix.target }}
           path: dist/bin/*
 
-  # 3. Compile Playable WebGL WASM Runtime via Emscripten
   build-wasm:
     needs: prepare-source
     runs-on: ubuntu-latest
@@ -358,7 +355,6 @@ jobs:
           name: codelion-wasm
           path: dist-wasm/*
 
-  # 4. Build Android C++ CMake Export (arm64-v8a)
   export-android-cpp:
     needs: prepare-source
     runs-on: ubuntu-latest
@@ -385,7 +381,6 @@ jobs:
             echo "ERROR: android.toolchain.cmake not found at $NDK"
             exit 1
           fi
-
           cmake -B build-android-cpp -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a \
@@ -394,8 +389,7 @@ jobs:
           cmake --build build-android-cpp
 
       - name: Zip Android Export Bundle
-        run: |
-          zip -r codelion-android-arm64.zip build-android-cpp/ build/Source/
+        run: zip -r codelion-android-arm64.zip build-android-cpp/ build/Source/
 
       - name: Upload Android Export
         uses: actions/upload-artifact@v4
@@ -403,7 +397,6 @@ jobs:
           name: codelion-export-android-arm64
           path: codelion-android-arm64.zip
 
-  # 5. Bake WASM, Binaries, Android Export, .cl Editor, Install Btn & Live Gemma Tutor into PWA & Deploy
   build-pwa-bundle:
     needs: [build-cli, build-wasm, export-android-cpp]
     runs-on: ubuntu-latest
@@ -432,14 +425,14 @@ jobs:
       - name: Zip Desktop Binaries for Clean One-Click Downloads
         run: |
           cd dist-pwa/downloads
-          [ -d codelion-cli-linux ]   && zip -r codelion-linux.zip codelion-cli-linux/
+          [ -d codelion-cli-linux ] && zip -r codelion-linux.zip codelion-cli-linux/
           [ -d codelion-cli-windows ] && zip -r codelion-windows.zip codelion-cli-windows/
-          [ -d codelion-cli-macos ]   && zip -r codelion-macos.zip codelion-cli-macos/
+          [ -d codelion-cli-macos ] && zip -r codelion-macos.zip codelion-cli-macos/
           [ -f android/codelion-android-arm64.zip ] && mv android/codelion-android-arm64.zip .
           rm -rf codelion-cli-linux codelion-cli-windows codelion-cli-macos android
           ls -lh
 
-      - name: Generate Darkslate PWA (manifest.json + sw.js + icon.svg + IDE + Install Btn + Keyboard Fix)
+      - name: Generate Darkslate PWA
         run: |
           mkdir -p dist-pwa
           touch dist-pwa/.nojekyll
@@ -530,8 +523,8 @@ jobs:
               <div id="canvas-wrap"><canvas id="canvas" oncontextmenu="event.preventDefault()"></canvas></div>
               <div class="editor-wrap">
                 <textarea id="cl-editor" spellcheck="false" placeholder="Write ConsciseLang (.cl) here...">player = entity("cube", color.slate, vec3(0, 1, 0))
-on_update:
-  if held("d"): move(player, vec3(0.1, 0, 0))</textarea>
+          on_update:
+            if held("d"): move(player, vec3(0.1, 0, 0))</textarea>
                 <div class="bar" style="justify-content: flex-end; width: 100%;">
                   <button id="save-cl-btn">Save .cl</button>
                   <button id="send-cl-btn">Ask Tutor About Code</button>
@@ -562,7 +555,6 @@ on_update:
             <div class="meta">Powered by CodeLion Engine &bull; ConsciseLang (.cl) &bull; WebGL WASM</div>
 
             <script>
-              // Prevent Emscripten/WASM from hijacking keyboard input inside editor/inputs
               ["keydown", "keyup", "keypress"].forEach(evt => {
                 window.addEventListener(evt, e => {
                   if (e.target && (e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT")) {
