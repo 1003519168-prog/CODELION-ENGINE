@@ -1,4 +1,4 @@
-name: ConciseLang — Axmol C++20 Compiler, CI Builder (Linux/Windows/Android 16) & PWA
+name: ConciseLang — Full Procedural Language, Live Preview, Axmol C++20 & PWA (v26)
 
 on:
   push:
@@ -37,26 +37,37 @@ jobs:
       - name: Checkout Repo
         uses: actions/checkout@v4
 
-      - name: Write AGENTS.md & ConciseLang -> Axmol C++20 Transpiler
+      - name: Write AGENTS.md & ConciseLang v26 Transpiler (Shapes, HUD, State, Collisions, Touch & Procedural Audio)
         run: |
           mkdir -p compiler examples
 
           cat <<'EOF' > AGENTS.md
-          # ConciseLang (.cl) — Agent Instructions
+          # ConciseLang (.cl) v26 — Language Spec & Agent Instructions
 
-          ConciseLang transpiles `.cl` scripts straight into Axmol C++20 scenes (`MainScene.h` / `MainScene.cpp`) and compiles natively via CMake on GitHub Actions.
+          Code-first, procedural game language. Runs instantly in the browser preview and transpiles to native Axmol C++20 (`MainScene.h` / `MainScene.cpp`) via CMake on GitHub Actions.
 
           ## Supported Syntax
-          - `name = entity("cube", color.sky, vec3(x, y, z))`
-          - `body(name, "dynamic")`
-          - `on_update:` ... `if held("d"):` ... `move(name, vec3(5 * dt, 0, 0))` ... `end` ... `end`
-          - Colors: `color.sky`, `color.red`, `color.green`, `color.amber`, `color.white`
-          - Keys: `"a"`, `"d"`, `"w"`, `"s"`, `"space"`, `"left"`, `"right"`, `"up"`, `"down"`
-
-          ## Rules
-          1. Read the user's current `main.cl` buffer before editing.
-          2. In Builder Mode, return the full updated script in one fenced ```cl ... ``` block.
-          3. In Tutor Mode, explain step-by-step and end with one small challenge.
+          - **Variables & Math:** `let score = 0`, `score += 1`, `score -= 1`, `score = 0`
+          - **Shapes / Entities:**
+            - `player = entity("cube", color.sky, vec3(0, 0, 0))` (or `"circle"`)
+            - `coin = circle(color.amber, vec2(4, 0), 18)`
+            - `wall = rect(color.red, vec2(-5, 0), vec2(24, 96))`
+            - `text(hud, "Score: 0", vec2(-7, 5))`
+            - `set_text(hud, "Score: {score}")`
+          - **Game Loop & Input:**
+            - `on_update:` ... `end`
+            - `if held("d"):` ... `end` (`"a"`, `"d"`, `"w"`, `"s"`, `"space"`, `"left"`, `"right"`, `"up"`, `"down"`)
+            - `if touch:` ... `end` (pointer down / screen touch)
+            - `if score > 5:` ... `end` (supports `>`, `<`, `>=`, `<=`, `==`, `!=`)
+            - `move(player, vec3(5 * dt, 0, 0))`
+            - `set_pos(coin, vec2(0, 2))`
+          - **Collisions:**
+            - `on_collide(player, coin):` ... `end`
+          - **Procedural Audio (zero asset files):**
+            - `beep("square", 220, 660, 0.14, 0.35)` (`"sine"`, `"square"`, `"triangle"`, `"noise"`)
+            - `noise(0.2, 0.4)`
+            - `sfx("jump")` / `sfx("coin")` / `sfx("hit")`
+          - **Colors:** `color.sky`, `color.red`, `color.green`, `color.amber`, `color.white`
           EOF
 
           cat <<'EOF' > compiler/conciselang_c.cpp
@@ -83,7 +94,7 @@ jobs:
               if (c == "color.green") return "Color4F(0.06f, 0.73f, 0.51f, 1.0f)";
               if (c == "color.amber") return "Color4F(0.96f, 0.62f, 0.04f, 1.0f)";
               if (c == "color.white") return "Color4F(0.97f, 0.98f, 0.99f, 1.0f)";
-              return "Color4F(0.22f, 0.74f, 0.97f, 1.0f)"; // color.sky
+              return "Color4F(0.22f, 0.74f, 0.97f, 1.0f)";
           }
 
           static std::string map_key(const std::string& k) {
@@ -97,6 +108,33 @@ jobs:
               if (k == "up")    return "EventKeyboard::KeyCode::KEY_UP_ARROW";
               if (k == "down")  return "EventKeyboard::KeyCode::KEY_DOWN_ARROW";
               return "EventKeyboard::KeyCode::KEY_D";
+          }
+
+          static std::string sfx_call(const std::string& preset) {
+              if (preset == "jump") return "cl_play_synth(\"square\", 220.0f, 660.0f, 0.14f, 0.35f);";
+              if (preset == "coin") return "cl_play_synth(\"sine\", 880.0f, 1320.0f, 0.12f, 0.35f);";
+              if (preset == "hit")  return "cl_play_synth(\"noise\", 120.0f, 40.0f, 0.20f, 0.45f);";
+              return "cl_play_synth(\"sine\", 440.0f, 440.0f, 0.10f, 0.30f);";
+          }
+
+          static std::string format_cpp_text(const std::string& raw) {
+              // Convert "Score: {score}" -> std::string("Score: ") + std::to_string((int)_vars["score"])
+              std::string out = "std::string(\"";
+              for (size_t i = 0; i < raw.size(); ++i) {
+                  if (raw[i] == '{') {
+                      size_t close = raw.find('}', i + 1);
+                      if (close != std::string::npos) {
+                          std::string v = trim(raw.substr(i + 1, close - i - 1));
+                          out += "\") + std::to_string(static_cast<int>(_vars[\"" + v + "\"])) + std::string(\"";
+                          i = close;
+                          continue;
+                      }
+                  }
+                  if (raw[i] == '"') out += "\\\"";
+                  else out += raw[i];
+              }
+              out += "\")";
+              return out;
           }
 
           int main(int argc, char* argv[]) {
@@ -117,9 +155,27 @@ jobs:
               bool in_update = false;
               int block_depth = 0;
 
+              std::regex re_let(R"(^let\s+(\w+)\s*=\s*(.+)$)");
+              std::regex re_assign_op(R"(^(\w+)\s*(\+=|-=|=)\s*(.+)$)");
               std::regex re_entity(R"(^(\w+)\s*=\s*entity\(\s*\"(\w+)\"\s*,\s*(color\.\w+)\s*,\s*vec3\(\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^)]+)\s*\)\s*\))");
+              std::regex re_circle(R"(^(\w+)\s*=\s*circle\(\s*(color\.\w+)\s*,\s*vec2\(\s*([^,]+)\s*,\s*([^)]+)\s*\)\s*,\s*([^)]+)\s*\))");
+              std::regex re_rect(R"(^(\w+)\s*=\s*rect\(\s*(color\.\w+)\s*,\s*vec2\(\s*([^,]+)\s*,\s*([^)]+)\s*\)\s*,\s*vec2\(\s*([^,]+)\s*,\s*([^)]+)\s*\)\s*\))");
+              std::regex re_text(R"(^text\(\s*(\w+)\s*,\s*\"([^\"]*)\"\s*,\s*vec2\(\s*([^,]+)\s*,\s*([^)]+)\s*\)\s*\))");
+              std::regex re_set_text(R"(^set_text\(\s*(\w+)\s*,\s*\"([^\"]*)\"\s*\))");
               std::regex re_held(R"(^if\s+held\(\s*\"(\w+)\"\s*\)\s*:)");
+              std::regex re_touch(R"(^if\s+touch\s*:)");
+              std::regex re_if_cmp(R"(^if\s+(\w+)\s*(>=|<=|==|!=|>|<)\s*(.+)\s*:)");
+              std::regex re_collide(R"(^on_collide\(\s*(\w+)\s*,\s*(\w+)\s*\)\s*:)");
               std::regex re_move(R"(^move\(\s*(\w+)\s*,\s*vec3\(\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^)]+)\s*\)\s*\))");
+              std::regex re_set_pos(R"(^set_pos\(\s*(\w+)\s*,\s*vec2\(\s*([^,]+)\s*,\s*([^)]+)\s*\)\s*\))");
+              std::regex re_beep(R"(^beep\(\s*\"(\w+)\"\s*,\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^)]+)\s*\))");
+              std::regex re_noise(R"(^noise\(\s*([^,]+)\s*,\s*([^)]+)\s*\))");
+              std::regex re_sfx(R"(^sfx\(\s*\"(\w+)\"\s*\))");
+
+              auto emit = [&](const std::string& stmt) {
+                  if (in_update) update_lines.push_back(std::string(block_depth > 1 ? "        " : "    ") + stmt);
+                  else init_lines.push_back("    " + stmt);
+              };
 
               std::string line;
               while (std::getline(in, line)) {
@@ -140,16 +196,61 @@ jobs:
                       }
                       continue;
                   }
+                  if (std::regex_match(t, m, re_let)) {
+                      emit("_vars[\"" + m[1].str() + "\"] = static_cast<float>(" + trim(m[2]) + ");");
+                      continue;
+                  }
                   if (std::regex_match(t, m, re_entity)) {
-                      std::string name = m[1], col = map_color(m[3]);
+                      std::string name = m[1], shape = m[2], col = map_color(m[3]);
                       std::string x = trim(m[4]), y = trim(m[5]);
                       init_lines.push_back("    {");
                       init_lines.push_back("        auto n = DrawNode::create();");
-                      init_lines.push_back("        n->drawSolidRect(Vec2(-24, -24), Vec2(24, 24), " + col + ");");
+                      if (shape == "circle")
+                          init_lines.push_back("        n->drawSolidCircle(Vec2::ZERO, 22.0f, 0.0f, 24, " + col + ");");
+                      else
+                          init_lines.push_back("        n->drawSolidRect(Vec2(-22, -22), Vec2(22, 22), " + col + ");");
                       init_lines.push_back("        n->setPosition(Vec2(origin.x + visibleSize.width * 0.5f + (" + x + ") * 40.0f, origin.y + visibleSize.height * 0.5f + (" + y + ") * 40.0f));");
                       init_lines.push_back("        this->addChild(n);");
-                      init_lines.push_back("        _entities[\"" + name + "\"] = n;");
+                      init_lines.push_back("        _entities[\"" + name + "\"] = { n, 44.0f, 44.0f };");
                       init_lines.push_back("    }");
+                      continue;
+                  }
+                  if (std::regex_match(t, m, re_circle)) {
+                      std::string name = m[1], col = map_color(m[2]);
+                      std::string x = trim(m[3]), y = trim(m[4]), r = trim(m[5]);
+                      init_lines.push_back("    {");
+                      init_lines.push_back("        auto n = DrawNode::create();");
+                      init_lines.push_back("        n->drawSolidCircle(Vec2::ZERO, " + r + "f, 0.0f, 24, " + col + ");");
+                      init_lines.push_back("        n->setPosition(Vec2(origin.x + visibleSize.width * 0.5f + (" + x + ") * 40.0f, origin.y + visibleSize.height * 0.5f + (" + y + ") * 40.0f));");
+                      init_lines.push_back("        this->addChild(n);");
+                      init_lines.push_back("        _entities[\"" + name + "\"] = { n, (" + r + "f) * 2.0f, (" + r + "f) * 2.0f };");
+                      init_lines.push_back("    }");
+                      continue;
+                  }
+                  if (std::regex_match(t, m, re_rect)) {
+                      std::string name = m[1], col = map_color(m[2]);
+                      std::string x = trim(m[3]), y = trim(m[4]), w = trim(m[5]), h = trim(m[6]);
+                      init_lines.push_back("    {");
+                      init_lines.push_back("        auto n = DrawNode::create();");
+                      init_lines.push_back("        n->drawSolidRect(Vec2(-(" + w + "f)*0.5f, -(" + h + "f)*0.5f), Vec2((" + w + "f)*0.5f, (" + h + "f)*0.5f), " + col + ");");
+                      init_lines.push_back("        n->setPosition(Vec2(origin.x + visibleSize.width * 0.5f + (" + x + ") * 40.0f, origin.y + visibleSize.height * 0.5f + (" + y + ") * 40.0f));");
+                      init_lines.push_back("        this->addChild(n);");
+                      init_lines.push_back("        _entities[\"" + name + "\"] = { n, " + w + "f, " + h + "f };");
+                      init_lines.push_back("    }");
+                      continue;
+                  }
+                  if (std::regex_match(t, m, re_text)) {
+                      std::string name = m[1], txt = m[2], x = trim(m[3]), y = trim(m[4]);
+                      init_lines.push_back("    {");
+                      init_lines.push_back("        auto lbl = Label::createWithSystemFont(" + format_cpp_text(txt) + ", \"Arial\", 24);");
+                      init_lines.push_back("        lbl->setPosition(Vec2(origin.x + visibleSize.width * 0.5f + (" + x + ") * 40.0f, origin.y + visibleSize.height * 0.5f + (" + y + ") * 40.0f));");
+                      init_lines.push_back("        this->addChild(lbl, 10);");
+                      init_lines.push_back("        _labels[\"" + name + "\"] = lbl;");
+                      init_lines.push_back("    }");
+                      continue;
+                  }
+                  if (std::regex_match(t, m, re_set_text)) {
+                      emit("if (auto it = _labels.find(\"" + m[1].str() + "\"); it != _labels.end()) it->second->setString(" + format_cpp_text(m[2].str()) + ");");
                       continue;
                   }
                   if (in_update && std::regex_match(t, m, re_held)) {
@@ -157,11 +258,46 @@ jobs:
                       ++block_depth;
                       continue;
                   }
-                  if (in_update && std::regex_match(t, m, re_move)) {
+                  if (in_update && std::regex_match(t, m, re_touch)) {
+                      update_lines.push_back("    if (_touching) {");
+                      ++block_depth;
+                      continue;
+                  }
+                  if (in_update && std::regex_match(t, m, re_if_cmp)) {
+                      update_lines.push_back("    if (_vars[\"" + m[1].str() + "\"] " + m[2].str() + " (" + trim(m[3]) + ")) {");
+                      ++block_depth;
+                      continue;
+                  }
+                  if (in_update && std::regex_match(t, m, re_collide)) {
+                      std::string a = m[1], b = m[2];
+                      update_lines.push_back("    if (checkCollide(\"" + a + "\", \"" + b + "\")) {");
+                      ++block_depth;
+                      continue;
+                  }
+                  if (std::regex_match(t, m, re_move)) {
                       std::string name = m[1], dx = trim(m[2]), dy = trim(m[3]);
-                      update_lines.push_back("        if (auto it = _entities.find(\"" + name + "\"); it != _entities.end()) {");
-                      update_lines.push_back("            it->second->setPosition(it->second->getPosition() + Vec2((" + dx + ") * 40.0f, (" + dy + ") * 40.0f));");
-                      update_lines.push_back("        }");
+                      emit("if (auto it = _entities.find(\"" + name + "\"); it != _entities.end()) it->second.node->setPosition(it->second.node->getPosition() + Vec2((" + dx + ") * 40.0f, (" + dy + ") * 40.0f));");
+                      continue;
+                  }
+                  if (std::regex_match(t, m, re_set_pos)) {
+                      std::string name = m[1], px = trim(m[2]), py = trim(m[3]);
+                      emit("if (auto it = _entities.find(\"" + name + "\"); it != _entities.end()) it->second.node->setPosition(Vec2(_director->getVisibleOrigin().x + _director->getVisibleSize().width * 0.5f + (" + px + ") * 40.0f, _director->getVisibleOrigin().y + _director->getVisibleSize().height * 0.5f + (" + py + ") * 40.0f));");
+                      continue;
+                  }
+                  if (std::regex_match(t, m, re_beep)) {
+                      emit("cl_play_synth(\"" + m[1].str() + "\", " + trim(m[2]) + "f, " + trim(m[3]) + "f, " + trim(m[4]) + "f, " + trim(m[5]) + "f);");
+                      continue;
+                  }
+                  if (std::regex_match(t, m, re_noise)) {
+                      emit("cl_play_synth(\"noise\", 120.0f, 40.0f, " + trim(m[1]) + "f, " + trim(m[2]) + "f);");
+                      continue;
+                  }
+                  if (std::regex_match(t, m, re_sfx)) {
+                      emit(sfx_call(m[1].str()));
+                      continue;
+                  }
+                  if (std::regex_match(t, m, re_assign_op)) {
+                      emit("_vars[\"" + m[1].str() + "\"] " + m[2].str() + " static_cast<float>(" + trim(m[3]) + ");");
                       continue;
                   }
               }
@@ -171,20 +307,66 @@ jobs:
                   << "#include \"axmol.h\"\n"
                   << "#include <unordered_map>\n"
                   << "#include <string>\n\n"
+                  << "struct ClEntity { ax::Node* node = nullptr; float w = 44.0f; float h = 44.0f; };\n\n"
                   << "class MainScene : public ax::Scene {\n"
                   << "public:\n"
                   << "    bool init() override;\n"
                   << "    void update(float dt) override;\n"
                   << "    CREATE_FUNC(MainScene);\n"
                   << "private:\n"
-                  << "    std::unordered_map<std::string, ax::Node*> _entities;\n"
+                  << "    bool checkCollide(const std::string& a, const std::string& b);\n"
+                  << "    std::unordered_map<std::string, ClEntity> _entities;\n"
+                  << "    std::unordered_map<std::string, ax::Label*> _labels;\n"
+                  << "    std::unordered_map<std::string, float> _vars;\n"
                   << "    std::unordered_map<ax::EventKeyboard::KeyCode, bool> _keys;\n"
+                  << "    bool _touching = false;\n"
                   << "};\n";
 
               std::ofstream cpp(out_dir / "MainScene.cpp");
-              cpp << "// Generated by ConciseLang -> Axmol C++20\n"
+              cpp << "// Generated by ConciseLang v26 -> Axmol C++20\n"
                   << "#include \"MainScene.h\"\n"
+                  << "#include \"audio/AudioEngine.h\"\n"
+                  << "#include <cmath>\n"
+                  << "#include <cstdint>\n"
+                  << "#include <cstdlib>\n"
+                  << "#include <fstream>\n"
+                  << "#include <vector>\n"
                   << "USING_NS_AX;\n\n"
+                  << "static void cl_play_synth(const std::string& wave, float f0, float f1, float dur, float vol) {\n"
+                  << "    if (dur <= 0.0f) return;\n"
+                  << "    const int sr = 44100, frames = static_cast<int>(sr * dur);\n"
+                  << "    std::vector<int16_t> pcm(frames);\n"
+                  << "    float phase = 0.0f;\n"
+                  << "    for (int i = 0; i < frames; ++i) {\n"
+                  << "        float t = static_cast<float>(i) / frames;\n"
+                  << "        phase += 2.0f * 3.14159265f * (f0 + (f1 - f0) * t) / sr;\n"
+                  << "        float s = (wave == \"square\") ? (std::sin(phase) >= 0.0f ? 1.0f : -1.0f)\n"
+                  << "                : (wave == \"triangle\") ? (2.0f / 3.14159265f) * std::asin(std::sin(phase))\n"
+                  << "                : (wave == \"noise\") ? (static_cast<float>(std::rand()) / RAND_MAX) * 2.0f - 1.0f\n"
+                  << "                : std::sin(phase);\n"
+                  << "        pcm[i] = static_cast<int16_t>(s * (1.0f - t) * vol * 32767.0f);\n"
+                  << "    }\n"
+                  << "    std::string path = FileUtils::getInstance()->getWritablePath() + \"_cl_\" + wave + \".wav\";\n"
+                  << "    uint32_t data_bytes = static_cast<uint32_t>(pcm.size() * 2), riff = 36 + data_bytes, br = sr * 2, sru = sr, sub1 = 16;\n"
+                  << "    uint16_t ba = 2, bps = 16, fmt = 1, ch = 1;\n"
+                  << "    std::ofstream out(path, std::ios::binary);\n"
+                  << "    out.write(\"RIFF\", 4); out.write(reinterpret_cast<const char*>(&riff), 4);\n"
+                  << "    out.write(\"WAVEfmt \", 8); out.write(reinterpret_cast<const char*>(&sub1), 4);\n"
+                  << "    out.write(reinterpret_cast<const char*>(&fmt), 2); out.write(reinterpret_cast<const char*>(&ch), 2);\n"
+                  << "    out.write(reinterpret_cast<const char*>(&sru), 4); out.write(reinterpret_cast<const char*>(&br), 4);\n"
+                  << "    out.write(reinterpret_cast<const char*>(&ba), 2); out.write(reinterpret_cast<const char*>(&bps), 2);\n"
+                  << "    out.write(\"data\", 4); out.write(reinterpret_cast<const char*>(&data_bytes), 4);\n"
+                  << "    out.write(reinterpret_cast<const char*>(pcm.data()), data_bytes);\n"
+                  << "    out.close();\n"
+                  << "    AudioEngine::play2d(path);\n"
+                  << "}\n\n"
+                  << "bool MainScene::checkCollide(const std::string& a, const std::string& b) {\n"
+                  << "    auto ia = _entities.find(a), ib = _entities.find(b);\n"
+                  << "    if (ia == _entities.end() || ib == _entities.end()) return false;\n"
+                  << "    auto pa = ia->second.node->getPosition(), pb = ib->second.node->getPosition();\n"
+                  << "    return std::fabs(pa.x - pb.x) * 2.0f < (ia->second.w + ib->second.w) &&\n"
+                  << "           std::fabs(pa.y - pb.y) * 2.0f < (ia->second.h + ib->second.h);\n"
+                  << "}\n\n"
                   << "bool MainScene::init() {\n"
                   << "    if (!Scene::init()) return false;\n"
                   << "    auto visibleSize = _director->getVisibleSize();\n"
@@ -197,6 +379,11 @@ jobs:
                   << "    kb->onKeyPressed  = [this](EventKeyboard::KeyCode c, Event*) { _keys[c] = true; };\n"
                   << "    kb->onKeyReleased = [this](EventKeyboard::KeyCode c, Event*) { _keys[c] = false; };\n"
                   << "    _eventDispatcher->addEventListenerWithSceneGraphPriority(kb, this);\n"
+                  << "    auto tl = EventListenerTouchOneByOne::create();\n"
+                  << "    tl->onTouchBegan = [this](Touch*, Event*) { _touching = true; return true; };\n"
+                  << "    tl->onTouchEnded = [this](Touch*, Event*) { _touching = false; };\n"
+                  << "    tl->onTouchCancelled = [this](Touch*, Event*) { _touching = false; };\n"
+                  << "    _eventDispatcher->addEventListenerWithSceneGraphPriority(tl, this);\n"
                   << "    this->scheduleUpdate();\n"
                   << "    return true;\n"
                   << "}\n\n"
@@ -211,14 +398,25 @@ jobs:
 
           if [ ! -f "examples/main.cl" ]; then
             cat <<'EOF' > examples/main.cl
-          player = entity("cube", color.sky, vec3(0, 0, 0))
-          body(player, "dynamic")
+          let score = 0
+          player = entity("cube", color.sky, vec3(-2, 0, 0))
+          coin = circle(color.amber, vec2(3, 0), 18)
+          text(hud, "Score: {score}", vec2(0, 3))
           on_update:
             if held("d"):
               move(player, vec3(5 * dt, 0, 0))
             end
             if held("a"):
               move(player, vec3(-5 * dt, 0, 0))
+            end
+            if touch:
+              move(player, vec3(5 * dt, 0, 0))
+            end
+            on_collide(player, coin):
+              score += 1
+              sfx("coin")
+              set_text(hud, "Score: {score}")
+              set_pos(coin, vec2(-4, 0))
             end
           end
           EOF
@@ -272,10 +470,9 @@ jobs:
 
       - name: Clone Axmol (if not cached)
         if: steps.cache-axmol.outputs.cache-hit != 'true'
-        run: |
-          git clone --depth 1 --branch v${{ env.AXMOL_VERSION }} https://github.com/axmolengine/axmol.git axmol
+        run: git clone --depth 1 --branch v${{ env.AXMOL_VERSION }} https://github.com/axmolengine/axmol.git axmol
 
-      - name: Inject Generated Scene & Build Linux Binary
+      - name: Build Linux Binary
         run: |
           set -e
           mkdir -p app
@@ -311,10 +508,9 @@ jobs:
       - name: Clone Axmol (if not cached)
         if: steps.cache-axmol.outputs.cache-hit != 'true'
         shell: bash
-        run: |
-          git clone --depth 1 --branch v${{ env.AXMOL_VERSION }} https://github.com/axmolengine/axmol.git axmol
+        run: git clone --depth 1 --branch v${{ env.AXMOL_VERSION }} https://github.com/axmolengine/axmol.git axmol
 
-      - name: Inject Generated Scene & Build Windows EXE
+      - name: Build Windows EXE
         shell: bash
         run: |
           set -e
@@ -356,8 +552,7 @@ jobs:
 
       - name: Clone Axmol (if not cached)
         if: steps.cache-axmol.outputs.cache-hit != 'true'
-        run: |
-          git clone --depth 1 --branch v${{ env.AXMOL_VERSION }} https://github.com/axmolengine/axmol.git axmol
+        run: git clone --depth 1 --branch v${{ env.AXMOL_VERSION }} https://github.com/axmolengine/axmol.git axmol
 
       - name: Build & v1+v2+v3 Sign Android 16 APK
         env:
@@ -428,7 +623,7 @@ jobs:
           make_png('dist-pwa/icon-512.png', 512, (56, 189, 248))
           PY
 
-      - name: Generate ConciseLang PWA (v24 + Axmol CI Poller + JSZip + Dynamic AI)
+      - name: Generate ConciseLang PWA v26 (Instant Canvas + Web Audio Preview)
         run: |
           touch dist-pwa/.nojekyll
 
@@ -458,26 +653,31 @@ jobs:
             <meta name="theme-color" content="#0F172A" />
             <link rel="manifest" href="./manifest.json" />
             <link rel="icon" href="./icon-192.png" type="image/png" />
-            <title>ConciseLang — Axmol C++20 Compiler</title>
+            <title>ConciseLang v26 — Live Preview + Axmol C++20</title>
             <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
             <style>
               * { box-sizing: border-box; margin: 0; padding: 0; }
               body { background: #0F172A; color: #F8FAFC; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; min-height: 100vh; padding: 12px; gap: 10px; }
-              header { width: min(100%, 1000px); display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-              header h1 { font-size: 1.15rem; color: #38BDF8; }
-              #cl-editor { width: min(100%, 1000px); height: 260px; background: #1E293B; color: #F8FAFC; border: 1px solid #334155; border-radius: 8px; padding: 12px; font-family: ui-monospace, monospace; font-size: 0.9rem; resize: vertical; }
-              .bar { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; width: min(100%, 1000px); align-items: center; }
-              button, .dl-btn { border-radius: 6px; font-size: 0.85rem; padding: 8px 14px; font-weight: 600; cursor: pointer; border: none; text-decoration: none; }
+              header { width: min(100%, 1060px); display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+              header h1 { font-size: 1.1rem; color: #38BDF8; }
+              .workspace { width: min(100%, 1060px); display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+              @media (max-width: 760px) { .workspace { grid-template-columns: 1fr; } }
+              #cl-editor { width: 100%; height: 290px; background: #1E293B; color: #F8FAFC; border: 1px solid #334155; border-radius: 8px; padding: 12px; font-family: ui-monospace, monospace; font-size: 0.88rem; resize: vertical; }
+              #preview-wrap { width: 100%; height: 290px; background: #0B1220; border: 1px solid #334155; border-radius: 8px; overflow: hidden; position: relative; touch-action: none; }
+              canvas { width: 100%; height: 100%; display: block; }
+              .bar { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; width: min(100%, 1060px); align-items: center; }
+              button, .dl-btn { border-radius: 6px; font-size: 0.84rem; padding: 7px 13px; font-weight: 600; cursor: pointer; border: none; text-decoration: none; }
               button { background: #38BDF8; color: #0F172A; }
               button:disabled { opacity: 0.5; cursor: not-allowed; }
+              .run-btn { background: #F59E0B; color: #0F172A; }
               .exp-btn { background: #10B981; color: #0F172A; }
               .dl-btn { background: #1E293B; color: #38BDF8; border: 1px solid #334155; }
-              input.key-in { background: #0F172A; color: #F8FAFC; border: 1px solid #334155; border-radius: 6px; padding: 7px 9px; font-size: 0.8rem; min-width: 210px; }
-              #build-status { font-size: 0.85rem; color: #38BDF8; min-height: 20px; text-align: center; }
-              #agent-panel { width: min(100%, 1000px); background: #1E293B; border: 1px solid #334155; border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+              input.key-in { background: #0F172A; color: #F8FAFC; border: 1px solid #334155; border-radius: 6px; padding: 7px 9px; font-size: 0.8rem; min-width: 200px; }
+              #build-status { font-size: 0.84rem; color: #38BDF8; min-height: 18px; text-align: center; }
+              #agent-panel { width: min(100%, 1060px); background: #1E293B; border: 1px solid #334155; border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
               #agent-header { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
-              #agent-header select { background: #0F172A; color: #F8FAFC; border: 1px solid #334155; border-radius: 6px; padding: 6px 8px; font-size: 0.8rem; max-width: 240px; }
-              #agent-log { max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; font-size: 0.84rem; }
+              #agent-header select { background: #0F172A; color: #F8FAFC; border: 1px solid #334155; border-radius: 6px; padding: 6px 8px; font-size: 0.8rem; max-width: 230px; }
+              #agent-log { max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; font-size: 0.84rem; }
               .msg { padding: 8px 10px; border-radius: 6px; white-space: pre-wrap; word-break: break-word; }
               .msg-user { background: #0F172A; border: 1px solid #334155; align-self: flex-end; max-width: 90%; }
               .msg-bot { background: #0B1220; border: 1px solid #1E3A5F; align-self: flex-start; max-width: 95%; }
@@ -488,12 +688,19 @@ jobs:
           </head>
           <body>
             <header>
-              <h1>ConciseLang (.cl) → Axmol C++20</h1>
-              <a class="dl-btn" href="./AGENTS.md" target="_blank">Language Spec</a>
+              <h1>ConciseLang v26 (.cl) → Live Preview + Axmol C++20</h1>
+              <div style="display:flex;gap:8px;">
+                <button class="run-btn" onclick="startPreview()">▶ Run Live</button>
+                <button onclick="stopPreview()">■ Stop</button>
+                <a class="dl-btn" href="./AGENTS.md" target="_blank">Spec</a>
+              </div>
             </header>
 
-            <textarea id="cl-editor" spellcheck="false">player = entity("cube", color.sky, vec3(0, 0, 0))
-          body(player, "dynamic")
+            <div class="workspace">
+              <textarea id="cl-editor" spellcheck="false">let score = 0
+          player = entity("cube", color.sky, vec3(-2, 0, 0))
+          coin = circle(color.amber, vec2(3, 0), 18)
+          text(hud, "Score: {score}", vec2(0, 3))
           on_update:
             if held("d"):
               move(player, vec3(5 * dt, 0, 0))
@@ -501,7 +708,18 @@ jobs:
             if held("a"):
               move(player, vec3(-5 * dt, 0, 0))
             end
+            if touch:
+              move(player, vec3(5 * dt, 0, 0))
+            end
+            on_collide(player, coin):
+              score += 1
+              sfx("coin")
+              set_text(hud, "Score: {score}")
+              set_pos(coin, vec2(-4, 0))
+            end
           end</textarea>
+              <div id="preview-wrap"><canvas id="preview"></canvas></div>
+            </div>
 
             <div class="bar">
               <input id="gh-token" class="key-in" type="password" placeholder="Friend Token (paste once)" />
@@ -510,7 +728,7 @@ jobs:
               <button class="exp-btn" onclick="buildViaGitHub('linux', 'conciselang-linux', 'conciselang-app')">Build Linux</button>
               <button class="exp-btn" onclick="buildViaGitHub('windows', 'conciselang-windows', 'conciselang-app.exe')">Build Windows (.exe)</button>
             </div>
-            <div id="build-status"></div>
+            <div id="build-status">Tap ▶ Run Live for instant preview, or Build for native Axmol C++20 output.</div>
 
             <div id="agent-panel">
               <div id="agent-header">
@@ -527,7 +745,7 @@ jobs:
                 <div class="msg msg-bot">Paste your AI Studio key to load available models, then ask me to write or explain your .cl code.</div>
               </div>
               <div id="agent-row">
-                <input id="agent-input" type="text" placeholder="e.g. Add a red enemy cube on the right" />
+                <input id="agent-input" type="text" placeholder="e.g. Move player up with W and down with S" />
                 <button id="agent-send-btn">Send</button>
               </div>
             </div>
@@ -556,6 +774,150 @@ jobs:
                 } catch { statusEl.textContent = "Long-press token box and paste."; }
               }
 
+              // --- Instant Browser Preview (Canvas + Web Audio API) ---
+              const canvas = document.getElementById("preview");
+              const ctx = canvas.getContext("2d");
+              let rafId = null, lastTs = 0, audioCtx = null, touching = false;
+              const keys = {};
+
+              window.addEventListener("keydown", e => { keys[e.key.toLowerCase()] = true; if (e.code === "Space") keys["space"] = true; });
+              window.addEventListener("keyup", e => { keys[e.key.toLowerCase()] = false; if (e.code === "Space") keys["space"] = false; });
+              canvas.addEventListener("pointerdown", () => touching = true);
+              window.addEventListener("pointerup", () => touching = false);
+              window.addEventListener("pointercancel", () => touching = false);
+
+              const colorHex = c => ({
+                "color.red": "#EF4444", "color.green": "#10B981",
+                "color.amber": "#F59E0B", "color.white": "#F8FAFC", "color.sky": "#38BDF8"
+              }[c] || "#38BDF8");
+
+              function playSynth(wave, f0, f1, dur, vol) {
+                try {
+                  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                  if (audioCtx.state === "suspended") audioCtx.resume();
+                  const now = audioCtx.currentTime;
+                  const gain = audioCtx.createGain();
+                  gain.gain.setValueAtTime(Math.max(0.01, vol * 0.4), now);
+                  gain.gain.linearRampToValueAtTime(0.001, now + dur);
+                  gain.connect(audioCtx.destination);
+                  if (wave === "noise") {
+                    const buf = audioCtx.createBuffer(1, audioCtx.sampleRate * dur, audioCtx.sampleRate);
+                    const d = buf.getChannelData(0);
+                    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+                    const src = audioCtx.createBufferSource(); src.buffer = buf; src.connect(gain); src.start(now);
+                  } else {
+                    const osc = audioCtx.createOscillator();
+                    osc.type = (wave === "square" || wave === "triangle") ? wave : "sine";
+                    osc.frequency.setValueAtTime(f0, now);
+                    osc.frequency.linearRampToValueAtTime(f1, now + dur);
+                    osc.connect(gain); osc.start(now); osc.stop(now + dur);
+                  }
+                } catch {}
+              }
+
+              function fmtText(tpl, vars) {
+                return tpl.replace(/\{(\w+)\}/g, (_, k) => Math.floor(vars[k] ?? 0));
+              }
+
+              function stopPreview() {
+                if (rafId) cancelAnimationFrame(rafId);
+                rafId = null;
+                statusEl.textContent = "Preview stopped.";
+              }
+
+              function startPreview() {
+                stopPreview();
+                canvas.width = canvas.clientWidth || 480;
+                canvas.height = canvas.clientHeight || 290;
+                const vars = {}, entities = {}, labels = {};
+                const updateLines = [];
+                let inUpdate = false;
+
+                for (const raw of editor.value.split("\n")) {
+                  const t = raw.trim();
+                  if (!t || t.startsWith("#")) continue;
+                  if (t === "on_update:") { inUpdate = true; continue; }
+                  if (inUpdate) { updateLines.push(t); continue; }
+                  let m;
+                  if ((m = t.match(/^let\s+(\w+)\s*=\s*(.+)$/))) vars[m[1]] = Number(m[2]) || 0;
+                  else if ((m = t.match(/^(\w+)\s*=\s*entity\(\s*"(\w+)"\s*,\s*(color\.\w+)\s*,\s*vec3\(\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^)]+)\s*\)\s*\)/)))
+                    entities[m[1]] = { shape: m[2], color: colorHex(m[3]), x: Number(m[4]), y: Number(m[5]), w: 44, h: 44 };
+                  else if ((m = t.match(/^(\w+)\s*=\s*circle\(\s*(color\.\w+)\s*,\s*vec2\(\s*([^,]+)\s*,\s*([^)]+)\s*\)\s*,\s*([^)]+)\s*\)/)))
+                    entities[m[1]] = { shape: "circle", color: colorHex(m[2]), x: Number(m[3]), y: Number(m[4]), w: Number(m[5]) * 2, h: Number(m[5]) * 2 };
+                  else if ((m = t.match(/^(\w+)\s*=\s*rect\(\s*(color\.\w+)\s*,\s*vec2\(\s*([^,]+)\s*,\s*([^)]+)\s*\)\s*,\s*vec2\(\s*([^,]+)\s*,\s*([^)]+)\s*\)\s*\)/)))
+                    entities[m[1]] = { shape: "cube", color: colorHex(m[2]), x: Number(m[3]), y: Number(m[4]), w: Number(m[5]), h: Number(m[6]) };
+                  else if ((m = t.match(/^text\(\s*(\w+)\s*,\s*"([^"]*)"\s*,\s*vec2\(\s*([^,]+)\s*,\s*([^)]+)\s*\)\s*\)/)))
+                    labels[m[1]] = { tpl: m[2], x: Number(m[3]), y: Number(m[4]) };
+                  else if ((m = t.match(/^sfx\(\s*"(\w+)"\s*\)/)))
+                    playSynth(m[1] === "jump" ? "square" : m[1] === "hit" ? "noise" : "sine", m[1] === "coin" ? 880 : 220, m[1] === "coin" ? 1320 : 660, 0.14, 0.35);
+                }
+
+                const mapKey = k => ({ left: "arrowleft", right: "arrowright", up: "arrowup", down: "arrowdown" }[k] || k);
+                const collide = (a, b) => {
+                  const ea = entities[a], eb = entities[b];
+                  if (!ea || !eb) return false;
+                  return Math.abs(ea.x - eb.x) * 40 * 2 < (ea.w + eb.w) && Math.abs(ea.y - eb.y) * 40 * 2 < (ea.h + eb.h);
+                };
+
+                function evalExpr(expr, dt) {
+                  try { return Function("dt", ...Object.keys(vars), `return (${expr});`)(dt, ...Object.values(vars)); }
+                  catch { return 0; }
+                }
+
+                lastTs = performance.now();
+                statusEl.textContent = "Live preview running (WASD/Arrows or Touch/Click canvas).";
+
+                function tick(now) {
+                  const dt = Math.min(0.05, (now - lastTs) / 1000); lastTs = now;
+                  const stack = [true];
+                  for (const t of updateLines) {
+                    if (t === "end") { if (stack.length > 1) stack.pop(); continue; }
+                    let m;
+                    if ((m = t.match(/^if\s+held\(\s*"(\w+)"\s*\)\s*:/))) { stack.push(stack.at(-1) && !!keys[mapKey(m[1])]); continue; }
+                    if (t.match(/^if\s+touch\s*:/)) { stack.push(stack.at(-1) && touching); continue; }
+                    if ((m = t.match(/^on_collide\(\s*(\w+)\s*,\s*(\w+)\s*\)\s*:/))) { stack.push(stack.at(-1) && collide(m[1], m[2])); continue; }
+                    if ((m = t.match(/^if\s+(\w+)\s*(>=|<=|==|!=|>|<)\s*(.+)\s*:/))) {
+                      const l = vars[m[1]] ?? 0, r = Number(evalExpr(m[3], dt));
+                      const ok = { ">": l > r, "<": l < r, ">=": l >= r, "<=": l <= r, "==": l == r, "!=": l != r }[m[2]];
+                      stack.push(stack.at(-1) && ok); continue;
+                    }
+                    if (!stack.at(-1)) continue;
+                    if ((m = t.match(/^move\(\s*(\w+)\s*,\s*vec3\(\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^)]+)\s*\)\s*\)/)) && entities[m[1]]) {
+                      entities[m[1]].x += evalExpr(m[2], dt); entities[m[1]].y += evalExpr(m[3], dt);
+                    } else if ((m = t.match(/^set_pos\(\s*(\w+)\s*,\s*vec2\(\s*([^,]+)\s*,\s*([^)]+)\s*\)\s*\)/)) && entities[m[1]]) {
+                      entities[m[1]].x = evalExpr(m[2], dt); entities[m[1]].y = evalExpr(m[3], dt);
+                    } else if ((m = t.match(/^set_text\(\s*(\w+)\s*,\s*"([^"]*)"\s*\)/)) && labels[m[1]]) {
+                      labels[m[1]].tpl = m[2];
+                    } else if ((m = t.match(/^sfx\(\s*"(\w+)"\s*\)/))) {
+                      playSynth(m[1] === "jump" ? "square" : m[1] === "hit" ? "noise" : "sine", m[1] === "coin" ? 880 : 220, m[1] === "coin" ? 1320 : 660, 0.14, 0.35);
+                    } else if ((m = t.match(/^beep\(\s*"(\w+)"\s*,\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^)]+)\s*\)/))) {
+                      playSynth(m[1], Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5]));
+                    } else if ((m = t.match(/^noise\(\s*([^,]+)\s*,\s*([^)]+)\s*\)/))) {
+                      playSynth("noise", 120, 40, Number(m[1]), Number(m[2]));
+                    } else if ((m = t.match(/^(\w+)\s*(\+=|-=|=)\s*(.+)$/))) {
+                      const val = Number(evalExpr(m[3], dt));
+                      if (m[2] === "+=") vars[m[1]] = (vars[m[1]] ?? 0) + val;
+                      else if (m[2] === "-=") vars[m[1]] = (vars[m[1]] ?? 0) - val;
+                      else vars[m[1]] = val;
+                    }
+                  }
+
+                  ctx.fillStyle = "#0F172A"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+                  const cx = canvas.width * 0.5, cy = canvas.height * 0.5;
+                  for (const e of Object.values(entities)) {
+                    const px = cx + e.x * 40, py = cy - e.y * 40;
+                    ctx.fillStyle = e.color;
+                    if (e.shape === "circle") { ctx.beginPath(); ctx.arc(px, py, e.w * 0.5, 0, Math.PI * 2); ctx.fill(); }
+                    else ctx.fillRect(px - e.w * 0.5, py - e.h * 0.5, e.w, e.h);
+                  }
+                  ctx.fillStyle = "#F8FAFC"; ctx.font = "600 18px system-ui, sans-serif"; ctx.textAlign = "center";
+                  for (const l of Object.values(labels)) ctx.fillText(fmtText(l.tpl, vars), cx + l.x * 40, cy - l.y * 40);
+                  rafId = requestAnimationFrame(tick);
+                }
+                rafId = requestAnimationFrame(tick);
+              }
+
+              // --- Native GitHub Actions CI Builder ---
               function triggerDownload(blob, filename) {
                 const a = document.createElement("a");
                 a.href = URL.createObjectURL(blob);
@@ -572,17 +934,12 @@ jobs:
                   "Accept": "application/vnd.github+json",
                   "Content-Type": "application/json"
                 };
-
                 try {
                   const startTime = Date.now() - 5000;
                   statusEl.textContent = `Triggering Axmol C++20 ${target} build...`;
                   const dRes = await fetch(
                     `https://api.github.com/repos/${GH_REPO}/actions/workflows/Bootstrap.yml/dispatches`,
-                    {
-                      method: "POST",
-                      headers,
-                      body: JSON.stringify({ ref: "main", inputs: { main_cl: editor.value, target, app_name: "ConciseLang App" } })
-                    }
+                    { method: "POST", headers, body: JSON.stringify({ ref: "main", inputs: { main_cl: editor.value, target, app_name: "ConciseLang App" } }) }
                   );
                   if (dRes.status !== 204) throw new Error(`Dispatch HTTP ${dRes.status}: ${await dRes.text()}`);
 
@@ -590,11 +947,7 @@ jobs:
                   for (let i = 0; i < 15; i++) {
                     await new Promise(r => setTimeout(r, 3000));
                     statusEl.textContent = `Waiting for GitHub Actions run... (${i + 1}/15)`;
-                    const runsRes = await fetch(
-                      `https://api.github.com/repos/${GH_REPO}/actions/workflows/Bootstrap.yml/runs?event=workflow_dispatch&per_page=5`,
-                      { headers }
-                    );
-                    const runsData = await runsRes.json();
+                    const runsData = await (await fetch(`https://api.github.com/repos/${GH_REPO}/actions/workflows/Bootstrap.yml/runs?event=workflow_dispatch&per_page=5`, { headers })).json();
                     const match = (runsData.workflow_runs || []).find(r => new Date(r.created_at).getTime() >= startTime);
                     if (match) { runId = match.id; break; }
                   }
@@ -602,33 +955,22 @@ jobs:
 
                   let conclusion = null;
                   for (let i = 0; i < 120; i++) {
-                    const cRes = await fetch(`https://api.github.com/repos/${GH_REPO}/actions/runs/${runId}`, { headers });
-                    const cData = await cRes.json();
+                    const cData = await (await fetch(`https://api.github.com/repos/${GH_REPO}/actions/runs/${runId}`, { headers })).json();
                     if (cData.status === "completed") { conclusion = cData.conclusion; break; }
                     statusEl.textContent = `Compiling ${target} with Axmol + CMake (${cData.status})...`;
                     await new Promise(r => setTimeout(r, 5000));
                   }
                   if (conclusion !== "success") throw new Error(`Build failed (${conclusion}).`);
 
-                  statusEl.textContent = "Downloading artifact...";
-                  const aRes = await fetch(`https://api.github.com/repos/${GH_REPO}/actions/runs/${runId}/artifacts`, { headers });
-                  const aData = await aRes.json();
+                  const aData = await (await fetch(`https://api.github.com/repos/${GH_REPO}/actions/runs/${runId}/artifacts`, { headers })).json();
                   const art = (aData.artifacts || []).find(a => a.name === artifactName);
                   if (!art) throw new Error(`Artifact ${artifactName} not found.`);
-
-                  const zRes = await fetch(art.archive_download_url, { headers });
-                  if (!zRes.ok) throw new Error(`Download HTTP ${zRes.status}`);
-                  const zip = await JSZip.loadAsync(await zRes.arrayBuffer());
+                  const zip = await JSZip.loadAsync(await (await fetch(art.archive_download_url, { headers })).arrayBuffer());
                   const entry = Object.values(zip.files).find(f => !f.dir);
                   if (!entry) throw new Error("Empty artifact zip.");
-
-                  const bytes = await entry.async("uint8array");
-                  const mime = outFile.endsWith(".apk") ? "application/vnd.android.package-archive" : "application/octet-stream";
-                  triggerDownload(new Blob([bytes], { type: mime }), outFile);
+                  triggerDownload(new Blob([await entry.async("uint8array")], { type: outFile.endsWith(".apk") ? "application/vnd.android.package-archive" : "application/octet-stream" }), outFile);
                   statusEl.textContent = `Downloaded ${outFile}!`;
-                } catch (err) {
-                  statusEl.textContent = `Build error: ${err.message}`;
-                }
+                } catch (err) { statusEl.textContent = `Build error: ${err.message}`; }
               }
 
               // --- Dynamic AI Agent ---
@@ -646,21 +988,11 @@ jobs:
                 const key = gemmaKeyEl.value.trim();
                 if (!key) return;
                 try {
-                  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`);
-                  const data = await res.json();
-                  if (!res.ok || !Array.isArray(data.models)) return;
-                  const usable = data.models
-                    .filter(m => (m.supportedGenerationMethods || []).includes("generateContent"))
-                    .map(m => ({ id: m.name.replace(/^models\//, ""), label: m.displayName || m.name }));
+                  const data = await (await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`)).json();
+                  const usable = (data.models || []).filter(m => (m.supportedGenerationMethods || []).includes("generateContent")).map(m => m.name.replace(/^models\//, ""));
                   if (!usable.length) return;
-                  gemmaModelEl.innerHTML = "";
-                  for (const m of usable) {
-                    const opt = document.createElement("option");
-                    opt.value = m.id; opt.textContent = m.id;
-                    gemmaModelEl.appendChild(opt);
-                  }
-                  const pref = usable.find(m => m.id.includes("flash-latest")) || usable.find(m => m.id.includes("flash")) || usable[0];
-                  gemmaModelEl.value = pref.id;
+                  gemmaModelEl.innerHTML = usable.map(id => `<option value="${id}">${id}</option>`).join("");
+                  gemmaModelEl.value = usable.find(id => id.includes("flash-latest")) || usable.find(id => id.includes("flash")) || usable[0];
                 } catch {}
               }
               gemmaKeyEl.addEventListener("change", loadAvailableModels);
@@ -676,49 +1008,32 @@ jobs:
                 const m = text.match(/```cl\s*([\s\S]*?)```/);
                 if (role === "bot" && m) {
                   const b = document.createElement("button");
-                  b.className = "apply-btn";
-                  b.textContent = "Apply to Editor";
-                  b.onclick = () => { editor.value = m[1].trim(); localStorage.setItem(CL_KEY, editor.value); };
-                  d.appendChild(document.createElement("br"));
-                  d.appendChild(b);
+                  b.className = "apply-btn"; b.textContent = "Apply to Editor";
+                  b.onclick = () => { editor.value = m[1].trim(); localStorage.setItem(CL_KEY, editor.value); startPreview(); };
+                  d.appendChild(document.createElement("br")); d.appendChild(b);
                 }
-                agentLog.appendChild(d);
-                agentLog.scrollTop = agentLog.scrollHeight;
+                agentLog.appendChild(d); agentLog.scrollTop = agentLog.scrollHeight;
                 return d;
               }
 
               async function askAI() {
-                const key = gemmaKeyEl.value.trim();
-                const q = agentInput.value.trim();
+                const key = gemmaKeyEl.value.trim(), q = agentInput.value.trim();
                 if (!q || !key) return;
-                agentInput.value = "";
-                addMsg("user", q);
+                agentInput.value = ""; addMsg("user", q);
                 const thinking = addMsg("bot", "Thinking...");
                 agentSendBtn.disabled = true;
                 const mode = tutorModeEl.checked
                   ? "MODE: TUTOR. Explain step-by-step and end with one tiny challenge."
                   : "MODE: BUILDER. Return the updated script in one ```cl ... ``` block.";
-                const model = gemmaModelEl.value || "gemini-flash-latest";
                 try {
-                  const res = await fetch(
-                    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
-                    {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({
-                        contents: [{ role: "user", parts: [{ text: `${agentsMd}\n\n${mode}\n\nCurrent main.cl:\n\`\`\`cl\n${editor.value}\n\`\`\`\n\nUser: ${q}` }] }]
-                      })
-                    }
-                  );
-                  const data = await res.json();
-                  thinking.remove();
+                  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${gemmaModelEl.value || "gemini-flash-latest"}:generateContent?key=${encodeURIComponent(key)}`, {
+                    method: "POST", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: `${agentsMd}\n\n${mode}\n\nCurrent main.cl:\n\`\`\`cl\n${editor.value}\n\`\`\`\n\nUser: ${q}` }] }] })
+                  });
+                  const data = await res.json(); thinking.remove();
                   addMsg("bot", res.ok ? (data.candidates?.[0]?.content?.parts?.[0]?.text || "(empty)") : ("API error: " + (data.error?.message || res.status)));
-                } catch (e) {
-                  thinking.remove();
-                  addMsg("bot", "Network error: " + e.message);
-                } finally {
-                  agentSendBtn.disabled = false;
-                }
+                } catch (e) { thinking.remove(); addMsg("bot", "Network error: " + e.message); }
+                finally { agentSendBtn.disabled = false; }
               }
               agentSendBtn.addEventListener("click", askAI);
               agentInput.addEventListener("keydown", e => { if (e.key === "Enter") askAI(); });
