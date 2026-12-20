@@ -1,4 +1,4 @@
-name: CodeLion Engine — Standalone Export Templates, Android 16 Signer, Gemma Tutor & PWA
+name: CodeLion Engine — Standalone Export Templates, Android 16 Signer, AI Tutor & PWA
 
 on:
   push:
@@ -464,7 +464,7 @@ jobs:
           make_png('dist-pwa/icon-512.png', 512, (56, 189, 248))
           PY
 
-      - name: Generate Darkslate PWA (v22 + Android 16 CI Signer + Gemma Tutor)
+      - name: Generate Darkslate PWA (v23 + Dynamic AI Models + Friend Token Paste + Android 16 CI Signer)
         run: |
           touch dist-pwa/.nojekyll
 
@@ -488,7 +488,7 @@ jobs:
           EOF
 
           cat <<'EOF' > dist-pwa/sw.js
-          const CACHE = "codelion-pwa-v22";
+          const CACHE = "codelion-pwa-v23";
           const ASSETS = ["./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
           self.addEventListener("install", e => {
@@ -544,14 +544,14 @@ jobs:
               .exp-btn { background: #10B981; color: #0F172A; }
               .exp-all-btn { background: #F59E0B; color: #0F172A; }
               .dl-btn { background: #1E293B; color: #38BDF8; border: 1px solid #334155; }
-              input.key-in { background: #0F172A; color: #F8FAFC; border: 1px solid #334155; border-radius: 6px; padding: 6px 8px; font-size: 0.8rem; min-width: 210px; }
+              input.key-in { background: #0F172A; color: #F8FAFC; border: 1px solid #334155; border-radius: 6px; padding: 6px 8px; font-size: 0.8rem; min-width: 200px; }
               #export-status { font-size: 0.82rem; color: #38BDF8; min-height: 18px; text-align: center; }
               #tpl-status { font-size: 0.78rem; color: #94A3B8; text-align: center; }
               .meta { font-size: 0.8rem; color: #94A3B8; }
 
               #agent-panel { width: min(100%, 1100px); background: #1E293B; border: 1px solid #334155; border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
               #agent-header { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
-              #agent-header select { background: #0F172A; color: #F8FAFC; border: 1px solid #334155; border-radius: 6px; padding: 6px 8px; font-size: 0.8rem; }
+              #agent-header select { background: #0F172A; color: #F8FAFC; border: 1px solid #334155; border-radius: 6px; padding: 6px 8px; font-size: 0.8rem; max-width: 260px; }
               #agent-log { max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; font-size: 0.84rem; padding: 4px 0; }
               .msg { padding: 8px 10px; border-radius: 6px; white-space: pre-wrap; word-break: break-word; }
               .msg-user { background: #0F172A; border: 1px solid #334155; align-self: flex-end; max-width: 90%; }
@@ -564,7 +564,7 @@ jobs:
           <body>
             <header>
               <h1>CodeLion Engine</h1>
-              <span class="meta">Android 16 Signed CI + 4 Instant Exports + Gemma Tutor</span>
+              <span class="meta">Android 16 Signed CI + 4 Instant Exports + AI Tutor</span>
             </header>
 
             <div class="workspace">
@@ -585,7 +585,8 @@ jobs:
             </div>
 
             <div class="bar">
-              <input id="gh-token" class="key-in" type="password" placeholder="GitHub Token (actions:write)" />
+              <input id="gh-token" class="key-in" type="password" placeholder="Friend Token (paste once)" />
+              <button type="button" onclick="pasteToken()" style="padding:6px 10px;">Paste</button>
               <button class="exp-btn" onclick="buildSignedApkViaGitHub()">Build &amp; Sign Android 16 (.apk)</button>
               <button class="exp-btn" onclick="exportRawExecutable('windows')">Export Windows (.exe)</button>
               <button class="exp-btn" onclick="exportRawExecutable('linux')">Export Linux (x86_64)</button>
@@ -598,7 +599,7 @@ jobs:
 
             <div id="agent-panel">
               <div id="agent-header">
-                <strong style="color:#38BDF8;font-size:0.9rem;">Gemma Agent</strong>
+                <strong style="color:#38BDF8;font-size:0.9rem;">AI Agent</strong>
                 <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
                   <label style="font-size:0.78rem;color:#CBD5E1;display:flex;align-items:center;gap:4px;cursor:pointer;">
                     <input id="tutor-mode" type="checkbox" /> Tutor Mode
@@ -607,15 +608,13 @@ jobs:
                     <input id="auto-apply" type="checkbox" checked /> Auto-write code
                   </label>
                   <select id="gemma-model">
-                    <option value="gemma-3-4b-it">gemma-3-4b-it (fast)</option>
-                    <option value="gemma-3-12b-it">gemma-3-12b-it (balanced)</option>
-                    <option value="gemma-3-27b-it">gemma-3-27b-it (best)</option>
+                    <option value="gemini-flash-latest">Paste API key to load models</option>
                   </select>
                   <input id="gemma-key" class="key-in" type="password" placeholder="AI Studio API Key (saved locally)" />
                 </div>
               </div>
               <div id="agent-log">
-                <div class="msg msg-bot">Ready. Paste your free Google AI Studio key above, then ask me to write, fix, or tutor you on your .cl code.</div>
+                <div class="msg msg-bot">Ready. Paste your free Google AI Studio key above (available models load automatically), then ask me to write, fix, or tutor you on your .cl code.</div>
               </div>
               <div id="agent-row">
                 <input id="agent-input" type="text" placeholder="e.g. Make the player jump when space is pressed" />
@@ -649,6 +648,18 @@ jobs:
               ghTokenEl.addEventListener("input", () => {
                 localStorage.setItem("codelion_gh_token", ghTokenEl.value.trim());
               });
+
+              async function pasteToken() {
+                try {
+                  const text = (await navigator.clipboard.readText()).trim();
+                  if (!text) return;
+                  ghTokenEl.value = text;
+                  localStorage.setItem("codelion_gh_token", text);
+                  statusEl.textContent = "Token saved locally! Tap Build & Sign Android 16 (.apk).";
+                } catch {
+                  statusEl.textContent = "Long-press the token box and tap Paste.";
+                }
+              }
 
               document.getElementById("save-cl-btn").addEventListener("click", () => {
                 localStorage.setItem(CL_KEY, editor.value);
@@ -691,7 +702,7 @@ jobs:
               async function buildSignedApkViaGitHub() {
                 const token = ghTokenEl.value.trim();
                 if (!token) {
-                  statusEl.textContent = "Paste your GitHub Token (actions:write) first.";
+                  statusEl.textContent = "Paste your Friend Token first.";
                   return false;
                 }
                 statusEl.textContent = "Triggering Android 16 v1+v2+v3 APK build on GitHub Actions...";
@@ -796,7 +807,7 @@ jobs:
                   : `Export All complete! All 5 triggered/exported: ${ok.join(", ")}`;
               }
 
-              // --- Gemma Agent (Read/Write + Tutor Mode) ---
+              // --- AI Agent (Dynamic Model Loader + Read/Write + Tutor Mode) ---
               const gemmaKeyEl = document.getElementById("gemma-key");
               const gemmaModelEl = document.getElementById("gemma-model");
               const tutorModeEl = document.getElementById("tutor-mode");
@@ -808,12 +819,55 @@ jobs:
               gemmaKeyEl.value = localStorage.getItem("codelion_gemma_key") || "";
               gemmaKeyEl.addEventListener("input", () => localStorage.setItem("codelion_gemma_key", gemmaKeyEl.value.trim()));
 
+              async function loadAvailableModels() {
+                const key = gemmaKeyEl.value.trim();
+                if (!key) return;
+                try {
+                  const res = await fetch(
+                    `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`
+                  );
+                  const data = await res.json();
+                  if (!res.ok || !Array.isArray(data.models)) return;
+
+                  const usable = data.models
+                    .filter(m => (m.supportedGenerationMethods || []).includes("generateContent"))
+                    .map(m => ({ id: m.name.replace(/^models\//, ""), label: m.displayName || m.name }));
+
+                  if (!usable.length) return;
+
+                  gemmaModelEl.innerHTML = "";
+                  for (const m of usable) {
+                    const opt = document.createElement("option");
+                    opt.value = m.id;
+                    opt.textContent = `${m.id} (${m.label})`;
+                    gemmaModelEl.appendChild(opt);
+                  }
+
+                  const saved = localStorage.getItem("codelion_model");
+                  if (saved && usable.some(m => m.id === saved)) {
+                    gemmaModelEl.value = saved;
+                  } else {
+                    const preferred =
+                      usable.find(m => m.id.includes("flash-latest")) ||
+                      usable.find(m => m.id.includes("flash")) ||
+                      usable[0];
+                    gemmaModelEl.value = preferred.id;
+                  }
+                } catch (err) {
+                  console.warn("Could not load models:", err);
+                }
+              }
+
+              gemmaKeyEl.addEventListener("change", loadAvailableModels);
+              gemmaModelEl.addEventListener("change", () => localStorage.setItem("codelion_model", gemmaModelEl.value));
+              loadAvailableModels();
+
               tutorModeEl.checked = localStorage.getItem("codelion_tutor_mode") === "1";
               tutorModeEl.addEventListener("change", () => {
                 localStorage.setItem("codelion_tutor_mode", tutorModeEl.checked ? "1" : "0");
                 statusEl.textContent = tutorModeEl.checked
-                  ? "Tutor Mode ON — Gemma will explain & coach."
-                  : "Builder Mode ON — Gemma will write directly.";
+                  ? "Tutor Mode ON — AI will explain & coach."
+                  : "Builder Mode ON — AI will write directly.";
               });
 
               let agentsMdCache = "";
@@ -822,7 +876,7 @@ jobs:
               function writeCodeToEditor(code) {
                 editor.value = code;
                 localStorage.setItem(CL_KEY, code);
-                statusEl.textContent = "Gemma wrote updated code to main.cl!";
+                statusEl.textContent = "AI wrote updated code to main.cl!";
               }
 
               function addAgentMsg(role, text) {
@@ -875,7 +929,7 @@ jobs:
                     "- Return the complete updated script inside one ```cl ... ``` block so it can be written straight to the editor.\n" +
                     "- Keep your explanation short (1-2 sentences).";
 
-                const model = gemmaModelEl.value;
+                const model = gemmaModelEl.value || "gemini-flash-latest";
                 const fullPrompt =
                   (agentsMdCache ? `Engine Context:\n${agentsMdCache}\n\n` : "") +
                   `${modeInstructions}\n\n` +
