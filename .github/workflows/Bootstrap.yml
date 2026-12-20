@@ -1,9 +1,14 @@
-name: CodeLion Engine — All-in-One PWA Export
+name: CodeLion Engine — All-in-One PWA & Pages Deploy
 
 on:
   push:
     branches: [ main ]
   workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
 
 jobs:
   # 1. Generate & Syntax-Check compiler/expand_cl.cpp (fixed raw string delimiters)
@@ -334,7 +339,7 @@ jobs:
           name: codelion-export-android-arm64
           path: codelion-android-arm64.zip
 
-  # 4. Bake ALL Binaries & Android Export Inside the Darkslate PWA
+  # 4. Bake ALL Binaries & Android Export Inside the Darkslate PWA & Deploy to Pages
   build-pwa-bundle:
     needs: [build-cli, export-android-cpp]
     runs-on: ubuntu-latest
@@ -368,6 +373,7 @@ jobs:
         run: |
           printf '{\n  "name": "CodeLion Engine",\n  "short_name": "CodeLion",\n  "start_url": "./index.html",\n  "display": "standalone",\n  "background_color": "#0F172A",\n  "theme_color": "#0F172A",\n  "orientation": "any",\n  "icons": []\n}\n' > dist-pwa/manifest.json
           printf 'const CACHE="codelion-pwa-v1";self.addEventListener("install",e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(["./","./index.html","./manifest.json"]))));self.addEventListener("fetch",e=>e.respondWith(caches.match(e.request).then(r=>r||fetch(e.request))));\n' > dist-pwa/sw.js
+          touch dist-pwa/.nojekyll
           cat <<'EOF' > dist-pwa/index.html
           <!DOCTYPE html>
           <html lang="en">
@@ -418,3 +424,12 @@ jobs:
         with:
           name: codelion-pwa-all-in-one
           path: dist-pwa/
+
+      - name: Upload Pages Artifact (Unzipped)
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist-pwa/
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
