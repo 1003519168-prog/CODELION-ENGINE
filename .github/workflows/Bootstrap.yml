@@ -1,9 +1,18 @@
-name: CodeLion Engine — Standalone Export Templates, Gemma Tutor & PWA
+name: CodeLion Engine — Standalone Export Templates, Android 16 Signer, Gemma Tutor & PWA
 
 on:
   push:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      main_cl:
+        description: "User main.cl source code (for signed Android 16 APK)"
+        required: false
+        default: ""
+      app_name:
+        description: "Android APK App Name"
+        required: false
+        default: "CodeLion Game"
 
 permissions:
   contents: read
@@ -29,7 +38,7 @@ jobs:
           # CodeLion Engine — Agent Instructions
 
           ## Export Templates (Godot Method — Zero ZIP for Desktop)
-          - Android: `codelion-template-android.apk` (injects `assets/main.cl`)
+          - Android: `codelion-template-android.apk` (v1+v2+v3 signed via GitHub Actions `workflow_dispatch` for Android 16)
           - Windows: `codelion-template-windows.exe` (binary trailer `CLPCK001`)
           - Linux: `codelion-template-linux` (binary trailer `CLPCK001`)
           - macOS: `codelion-template-macos` (binary trailer `CLPCK001`)
@@ -222,17 +231,23 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Build Pre-Compiled Android Template APK (No Gradle / No Android Studio)
+      - name: Build & v1+v2+v3 Sign Android 16 APK
+        env:
+          INPUT_MAIN_CL: ${{ github.event.inputs.main_cl }}
+          INPUT_APP_NAME: ${{ github.event.inputs.app_name }}
         run: |
           set -e
           mkdir -p android-tpl/src/com/codelion/app android-tpl/assets android-tpl/build/dex android-tpl/build/gen
+
+          APP_NAME="${INPUT_APP_NAME:-CodeLion Game}"
+          APP_NAME_SAFE=$(printf '%s' "$APP_NAME" | sed 's/[&<>"]/ /g')
 
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           BUILD_TOOLS="$(ls -d "$SDK/build-tools"/* | sort -V | tail -n 1)"
           PLATFORM="$(ls -d "$SDK/platforms"/android-* | sort -V | tail -n 1)"
           ANDROID_JAR="$PLATFORM/android.jar"
 
-          cat <<'EOF' > android-tpl/AndroidManifest.xml
+          cat <<EOF > android-tpl/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
               package="com.codelion.app"
@@ -240,7 +255,7 @@ jobs:
               android:versionName="1.0">
               <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
               <uses-permission android:name="android.permission.INTERNET" />
-              <application android:label="CodeLion Game" android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+              <application android:label="${APP_NAME_SAFE}" android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
                   <activity android:name=".MainActivity" android:exported="true"
                       android:configChanges="orientation|screenSize|keyboardHidden">
                       <intent-filter>
@@ -289,7 +304,11 @@ jobs:
           }
           EOF
 
-          cp examples/main.cl android-tpl/assets/main.cl
+          if [ -n "$INPUT_MAIN_CL" ]; then
+            printf '%s\n' "$INPUT_MAIN_CL" > android-tpl/assets/main.cl
+          else
+            cp examples/main.cl android-tpl/assets/main.cl
+          fi
 
           javac -source 8 -target 8 -bootclasspath "$ANDROID_JAR" -d android-tpl/build/gen \
             android-tpl/src/com/codelion/app/MainActivity.java
@@ -310,11 +329,12 @@ jobs:
             -dname "CN=CodeLion,O=CodeLion,C=US"
           "$BUILD_TOOLS/apksigner" sign --ks android-tpl/build/debug.keystore \
             --ks-pass pass:android --key-pass pass:android \
+            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
             --out codelion-template-android.apk android-tpl/build/aligned.apk
 
           ls -lh codelion-template-android.apk
 
-      - name: Upload Android Template APK
+      - name: Upload Signed Android 16 APK
         uses: actions/upload-artifact@v4
         with:
           name: codelion-template-android
@@ -328,7 +348,7 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Prepare PWA & Templates Directories
-        run: mkdir -p dist-pwa/templates
+        run: mkdir -p dist-pwa/templates tmp-artifacts
 
       - name: Download Prepared Source (for AGENTS.md)
         uses: actions/download-artifact@v4
@@ -349,13 +369,13 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: codelion-template-android
-          path: dist-pwa/templates/
+          path: tmp-artifacts/android/
 
       - name: Download Desktop Templates
         uses: actions/download-artifact@v4
         with:
           pattern: codelion-cli-*
-          path: dist-pwa/templates/
+          path: tmp-artifacts/desktop/
 
       - name: Generate Standalone PWA Export Template
         run: |
@@ -408,14 +428,14 @@ jobs:
           </html>
           EOF
 
-      - name: Copy Raw Desktop Executables & Verify All 5 Templates Exist
+      - name: Copy Raw Binary Files (No Folders) & Verify
         run: |
           set -e
-          mkdir -p dist-pwa/templates
-          find dist-pwa/templates/codelion-cli-windows -type f -name "*.exe" -exec cp {} dist-pwa/templates/codelion-template-windows.exe \;
-          find dist-pwa/templates/codelion-cli-linux -type f -exec cp {} dist-pwa/templates/codelion-template-linux \;
-          find dist-pwa/templates/codelion-cli-macos -type f -exec cp {} dist-pwa/templates/codelion-template-macos \;
-          rm -rf dist-pwa/templates/codelion-cli-linux dist-pwa/templates/codelion-cli-windows dist-pwa/templates/codelion-cli-macos
+          find tmp-artifacts/android -type f -name "codelion-template-android.apk" -exec cp -f {} dist-pwa/templates/codelion-template-android.apk \;
+          find tmp-artifacts/desktop/codelion-cli-windows -type f -name "*.exe" -exec cp -f {} dist-pwa/templates/codelion-template-windows.exe \;
+          find tmp-artifacts/desktop/codelion-cli-linux -type f -name "codelion" -exec cp -f {} dist-pwa/templates/codelion-template-linux \;
+          find tmp-artifacts/desktop/codelion-cli-macos -type f -name "codelion" -exec cp -f {} dist-pwa/templates/codelion-template-macos \;
+          rm -rf tmp-artifacts
 
           for f in \
             dist-pwa/templates/codelion-template-android.apk \
@@ -423,7 +443,7 @@ jobs:
             dist-pwa/templates/codelion-template-linux \
             dist-pwa/templates/codelion-template-macos \
             dist-pwa/templates/codelion-template-pwa.html; do
-            test -s "$f" || { echo "ERROR: Missing template $f"; exit 1; }
+            [ -f "$f" ] && [ -s "$f" ] || { echo "ERROR: $f is missing or is a folder!"; exit 1; }
           done
           ls -lh dist-pwa/templates/
 
@@ -444,7 +464,7 @@ jobs:
           make_png('dist-pwa/icon-512.png', 512, (56, 189, 248))
           PY
 
-      - name: Generate Darkslate PWA (v19 + All 5 Templates + Export All + Gemma Read/Write & Tutor Mode)
+      - name: Generate Darkslate PWA (v22 + Android 16 CI Signer + Gemma Tutor)
         run: |
           touch dist-pwa/.nojekyll
 
@@ -468,7 +488,7 @@ jobs:
           EOF
 
           cat <<'EOF' > dist-pwa/sw.js
-          const CACHE = "codelion-pwa-v19";
+          const CACHE = "codelion-pwa-v22";
           const ASSETS = ["./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
           self.addEventListener("install", e => {
@@ -506,7 +526,6 @@ jobs:
             <link rel="manifest" href="./manifest.json" />
             <link rel="icon" href="./icon-192.png" type="image/png" />
             <title>CodeLion — Standalone Export Engine</title>
-            <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
             <style>
               * { box-sizing: border-box; margin: 0; padding: 0; }
               body { background: #0F172A; color: #F8FAFC; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; min-height: 100vh; padding: 12px; gap: 10px; }
@@ -525,13 +544,14 @@ jobs:
               .exp-btn { background: #10B981; color: #0F172A; }
               .exp-all-btn { background: #F59E0B; color: #0F172A; }
               .dl-btn { background: #1E293B; color: #38BDF8; border: 1px solid #334155; }
+              input.key-in { background: #0F172A; color: #F8FAFC; border: 1px solid #334155; border-radius: 6px; padding: 6px 8px; font-size: 0.8rem; min-width: 210px; }
               #export-status { font-size: 0.82rem; color: #38BDF8; min-height: 18px; text-align: center; }
               #tpl-status { font-size: 0.78rem; color: #94A3B8; text-align: center; }
               .meta { font-size: 0.8rem; color: #94A3B8; }
 
               #agent-panel { width: min(100%, 1100px); background: #1E293B; border: 1px solid #334155; border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
               #agent-header { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
-              #agent-header input[type="password"], #agent-header select { background: #0F172A; color: #F8FAFC; border: 1px solid #334155; border-radius: 6px; padding: 6px 8px; font-size: 0.8rem; }
+              #agent-header select { background: #0F172A; color: #F8FAFC; border: 1px solid #334155; border-radius: 6px; padding: 6px 8px; font-size: 0.8rem; }
               #agent-log { max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; font-size: 0.84rem; padding: 4px 0; }
               .msg { padding: 8px 10px; border-radius: 6px; white-space: pre-wrap; word-break: break-word; }
               .msg-user { background: #0F172A; border: 1px solid #334155; align-self: flex-end; max-width: 90%; }
@@ -544,7 +564,7 @@ jobs:
           <body>
             <header>
               <h1>CodeLion Engine</h1>
-              <span class="meta">5 Template Exports + Gemma Tutor</span>
+              <span class="meta">Android 16 Signed CI + 4 Instant Exports + Gemma Tutor</span>
             </header>
 
             <div class="workspace">
@@ -565,7 +585,8 @@ jobs:
             </div>
 
             <div class="bar">
-              <button class="exp-btn" onclick="exportAndroidApk()">Export Android (.apk)</button>
+              <input id="gh-token" class="key-in" type="password" placeholder="GitHub Token (actions:write)" />
+              <button class="exp-btn" onclick="buildSignedApkViaGitHub()">Build &amp; Sign Android 16 (.apk)</button>
               <button class="exp-btn" onclick="exportRawExecutable('windows')">Export Windows (.exe)</button>
               <button class="exp-btn" onclick="exportRawExecutable('linux')">Export Linux (x86_64)</button>
               <button class="exp-btn" onclick="exportRawExecutable('macos')">Export macOS (bin)</button>
@@ -590,7 +611,7 @@ jobs:
                     <option value="gemma-3-12b-it">gemma-3-12b-it (balanced)</option>
                     <option value="gemma-3-27b-it">gemma-3-27b-it (best)</option>
                   </select>
-                  <input id="gemma-key" type="password" placeholder="AI Studio API Key (saved locally)" />
+                  <input id="gemma-key" class="key-in" type="password" placeholder="AI Studio API Key (saved locally)" />
                 </div>
               </div>
               <div id="agent-log">
@@ -603,7 +624,7 @@ jobs:
             </div>
 
             <div class="bar">
-              <a class="dl-btn" href="./templates/codelion-template-android.apk" download>Raw Template APK</a>
+              <a class="dl-btn" href="./templates/codelion-template-android.apk" download>Latest Signed APK</a>
               <a class="dl-btn" href="./templates/codelion-template-pwa.html" download>Raw Template PWA</a>
               <a class="dl-btn" href="./AGENTS.md" target="_blank">AGENTS.md</a>
             </div>
@@ -617,9 +638,17 @@ jobs:
               const editor = document.getElementById("cl-editor");
               const statusEl = document.getElementById("export-status");
               const tplStatusEl = document.getElementById("tpl-status");
+              const ghTokenEl = document.getElementById("gh-token");
               const CL_KEY = "codelion_last_cl";
+              const GH_REPO = "1003519168-prog/CODELION-ENGINE";
+
               const savedCl = localStorage.getItem(CL_KEY);
               if (savedCl) editor.value = savedCl;
+
+              ghTokenEl.value = localStorage.getItem("codelion_gh_token") || "";
+              ghTokenEl.addEventListener("input", () => {
+                localStorage.setItem("codelion_gh_token", ghTokenEl.value.trim());
+              });
 
               document.getElementById("save-cl-btn").addEventListener("click", () => {
                 localStorage.setItem(CL_KEY, editor.value);
@@ -659,29 +688,44 @@ jobs:
               }
               checkTemplates();
 
-              async function exportAndroidApk() {
+              async function buildSignedApkViaGitHub() {
+                const token = ghTokenEl.value.trim();
+                if (!token) {
+                  statusEl.textContent = "Paste your GitHub Token (actions:write) first.";
+                  return false;
+                }
+                statusEl.textContent = "Triggering Android 16 v1+v2+v3 APK build on GitHub Actions...";
                 try {
-                  statusEl.textContent = "Fetching Android template APK...";
-                  const res = await fetch("./templates/codelion-template-android.apk");
-                  if (!res.ok) throw new Error(`Template missing (HTTP ${res.status})`);
-                  const buf = await res.arrayBuffer();
-                  const zip = await JSZip.loadAsync(buf);
-                  zip.file("assets/main.cl", editor.value);
-                  const blob = await zip.generateAsync({ type: "blob" });
-                  triggerDownload(blob, "codelion-game.apk");
-                  statusEl.textContent = "Downloaded codelion-game.apk!";
-                  return true;
+                  const res = await fetch(`https://api.github.com/repos/${GH_REPO}/actions/workflows/Bootstrap.yml/dispatches`, {
+                    method: "POST",
+                    headers: {
+                      "Authorization": `Bearer ${token}`,
+                      "Accept": "application/vnd.github+json",
+                      "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({
+                      ref: "main",
+                      inputs: { main_cl: editor.value, app_name: "CodeLion Game" }
+                    })
+                  });
+                  if (res.status === 204) {
+                    statusEl.innerHTML =
+                      `Build started! Grab your signed Android 16 APK in ~30s from <a href="https://github.com/${GH_REPO}/actions/workflows/Bootstrap.yml" target="_blank" style="color:#10B981;">GitHub Actions</a>.`;
+                    return true;
+                  }
+                  const err = await res.text();
+                  throw new Error(`HTTP ${res.status}: ${err}`);
                 } catch (err) {
-                  statusEl.textContent = "APK export error: " + err.message;
+                  statusEl.textContent = "APK build trigger error: " + err.message;
                   return false;
                 }
               }
 
               async function exportRawExecutable(platform) {
                 const map = {
-                  windows: { url: "./templates/codelion-template-windows.exe", out: "codelion-game.exe" },
-                  linux:   { url: "./templates/codelion-template-linux",       out: "codelion-game.x86_64" },
-                  macos:   { url: "./templates/codelion-template-macos",       out: "codelion-game-macos" }
+                  windows: { url: "./templates/codelion-template-windows.exe", out: "codelion-game.exe",    check: b => b[0] === 0x4D && b[1] === 0x5A },
+                  linux:   { url: "./templates/codelion-template-linux",       out: "codelion-game.x86_64", check: b => b[0] === 0x7F && b[1] === 0x45 && b[2] === 0x4C && b[3] === 0x46 },
+                  macos:   { url: "./templates/codelion-template-macos",       out: "codelion-game-macos",  check: b => (b[0] === 0xCF && b[1] === 0xFA) || (b[0] === 0xCA && b[1] === 0xFE) }
                 };
                 const cfg = map[platform];
                 if (!cfg) return false;
@@ -690,6 +734,9 @@ jobs:
                   const res = await fetch(cfg.url);
                   if (!res.ok) throw new Error(`Template missing (HTTP ${res.status})`);
                   const exeBytes = new Uint8Array(await res.arrayBuffer());
+                  if (!cfg.check(exeBytes)) {
+                    throw new Error(`Invalid ${platform} binary header (got folder/HTML instead of executable).`);
+                  }
                   const clBytes = new TextEncoder().encode(editor.value);
                   const magic = new TextEncoder().encode("CLPCK001");
                   const lenBuf = new ArrayBuffer(8);
@@ -698,7 +745,7 @@ jobs:
 
                   const finalBlob = new Blob([exeBytes, clBytes, lenBytes, magic], { type: "application/octet-stream" });
                   triggerDownload(finalBlob, cfg.out);
-                  statusEl.textContent = `Downloaded ${cfg.out}!`;
+                  statusEl.textContent = `Downloaded ${cfg.out} (verified binary)!`;
                   return true;
                 } catch (err) {
                   statusEl.textContent = `${platform} export error: ` + err.message;
@@ -727,8 +774,8 @@ jobs:
                 const results = [];
                 const pause = () => new Promise(r => setTimeout(r, 600));
 
-                statusEl.textContent = "Export All: starting (1/5 Android)...";
-                results.push(["Android", await exportAndroidApk()]); await pause();
+                statusEl.textContent = "Export All: starting (1/5 Android 16 CI)...";
+                results.push(["Android", await buildSignedApkViaGitHub()]); await pause();
 
                 statusEl.textContent = "Export All: (2/5 Windows)...";
                 results.push(["Windows", await exportRawExecutable("windows")]); await pause();
@@ -746,7 +793,7 @@ jobs:
                 const fail = results.filter(([, pass]) => !pass).map(([name]) => name);
                 statusEl.textContent = fail.length
                   ? `Export All done — OK: ${ok.join(", ")} | Failed: ${fail.join(", ")}`
-                  : `Export All complete! All 5 exported: ${ok.join(", ")}`;
+                  : `Export All complete! All 5 triggered/exported: ${ok.join(", ")}`;
               }
 
               // --- Gemma Agent (Read/Write + Tutor Mode) ---
