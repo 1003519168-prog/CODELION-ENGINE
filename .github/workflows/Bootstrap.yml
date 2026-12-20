@@ -17,9 +17,40 @@ jobs:
       - name: Checkout Repo
         uses: actions/checkout@v4
 
-      - name: Write Built-In Exporter Source & CMakeLists
+      - name: Write AGENTS.md, Exporter Source, WASM Runtime & CMakeLists
         run: |
           mkdir -p compiler examples wasm
+
+          cat <<'EOF' > AGENTS.md
+          # CodeLion Engine — Agent Instructions
+
+          ## Project Overview
+          CodeLion is a browser-first PWA game engine using **ConsciseLang (`.cl`)**, a concise lang-alias DSL that transpiles to C++20 / Axmol.
+
+          ## Key Files
+          - `compiler/expand_cl.cpp`: C++20 transpiler & exporter (`pwa`, `android`, `desktop`).
+          - `wasm/main_wasm.cpp`: Emscripten WebGL2 canvas runtime.
+          - `examples/main.cl`: Default starter `.cl` script.
+          - `.github/workflows/Bootstrap.yml`: Full CI/CD pipeline (build, cross-compile, bundle, deploy to GitHub Pages).
+
+          ## ConsciseLang (`.cl`) Full Lang-Alias Spec
+          - **Scene & Objects**: `entity("cube", col, pos)`, `sprite("hero.png", pos)`, `cam(pos, target)`, `dirlight(col, dir)`, `pointlight(col, pos, range)`, `skybox("day")`, `group("ui")`, `destroy(obj)`
+          - **Transforms**: `move(obj, vec3)`, `pos(obj, vec3)`, `rot(obj, vec3)`, `scale(obj, vec3)`, `lookat(obj, target)`, `hide(obj)`, `show(obj)`
+          - **Physics**: `body(obj, "dynamic")`, `force(obj, vec3)`, `vel(obj, vec3)`, `hit(a, b)`, `ray(origin, dir, dist)`
+          - **Input**: `held("w")`, `pressed("space")`, `mouse_pos()`, `touch()`
+          - **UI**: `btn("Play", pos)`, `lbl("Score: 0", pos)`, `text(label, "Hi")`, `bar(val, max, pos)`
+          - **Audio & Storage**: `sound("jump.wav")`, `music("theme.mp3")`, `save("score", val)`, `load("score")`
+          - **Math & Types**: `vec2(x, y)`, `vec3(x, y, z)`, `color.slate`, `color.sky`, `color.red`, `color.green`, `color.white`, `rand(a, b)`, `clamp(x, a, b)`, `lerp(a, b, t)`, `dist(a, b)`, `print(x)`
+          - **Events & Flow**: `on_update:`, `on_click(btn):`, `on_hit(a, b):`, `every(1.5):`, `if cond:`, `elif cond:`, `else:`, `for i in 0..10:`, `end`
+
+          ## Interactive Agent Rules (In-PWA & Repo)
+          1. Always read the user's current `.cl` buffer before answering or editing.
+          2. When asked to write, fix, or modify game code, output the complete updated `.cl` script inside a single fenced ` ```cl ... ``` ` block so the PWA can apply it directly to the editor.
+          3. Keep explanations concise and beginner-friendly.
+          4. Preserve existing working entities and events unless asked to replace them.
+          5. Maintain strict 2-space YAML indentation inside `.github/workflows/Bootstrap.yml` and bump `CACHE` in `sw.js` whenever UI changes are made.
+          EOF
+
           cat <<'EOF' > compiler/expand_cl.cpp
           #include <cctype>
           #include <cstdlib>
@@ -46,7 +77,6 @@ jobs:
 
           static void write_pwa_shell(const fs::path& pwa_dir) {
               fs::create_directories(pwa_dir);
-
               std::ofstream manifest(pwa_dir / "manifest.json");
               manifest << R"JSON({
             "name": "CodeLion Game",
@@ -59,91 +89,82 @@ jobs:
             "icons": []
           }
           )JSON";
-
-              std::ofstream sw(pwa_dir / "sw.js");
-              sw << R"JS(const CACHE = "codelion-pwa-v4";
-          const ASSETS = ["./", "./index.html", "./manifest.json"];
-          self.addEventListener("install", e => {
-            e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)));
-            self.skipWaiting();
-          });
-          self.addEventListener("activate", e => {
-            e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))));
-            self.clients.claim();
-          });
-          self.addEventListener("fetch", e => e.respondWith(caches.match(e.request).then(r => r || fetch(e.request))));
-          )JS";
-
-              std::ofstream html(pwa_dir / "index.html");
-              html << R"HTML(<!DOCTYPE html>
-          <html lang="en">
-          <head>
-            <meta charset="UTF-8" />
-            <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-            <meta name="theme-color" content="#0F172A" />
-            <link rel="manifest" href="./manifest.json" />
-            <title>CodeLion — ConsciseLang PWA</title>
-            <style>
-              * { box-sizing: border-box; margin: 0; padding: 0; }
-              body { background: #0F172A; color: #F8FAFC; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; padding: 16px; }
-              #canvas-wrap { width: min(100vw - 32px, 1280px); aspect-ratio: 16 / 9; background: #1E293B; border: 1px solid #334155; border-radius: 8px; overflow: hidden; }
-              canvas { width: 100%; height: 100%; display: block; }
-              #key-bar { margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
-              #api-key-input { background: #1E293B; color: #F8FAFC; border: 1px solid #334155; padding: 6px 10px; border-radius: 6px; width: 250px; }
-              #save-key-btn { background: #38BDF8; color: #0F172A; border: none; padding: 6px 14px; border-radius: 6px; font-weight: 600; cursor: pointer; }
-              .meta { margin-top: 10px; font-size: 0.8rem; color: #94A3B8; }
-            </style>
-          </head>
-          <body>
-            <div id="canvas-wrap"><canvas id="canvas" oncontextmenu="event.preventDefault()"></canvas></div>
-            <div id="key-bar">
-              <input id="api-key-input" type="password" placeholder="Gemma AI Studio API key (saved locally)" />
-              <button id="save-key-btn">Save Key</button>
-            </div>
-            <div class="meta">Powered by CodeLion Engine &bull; ConsciseLang (.cl)</div>
-            <script>
-              if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
-              const input = document.getElementById("api-key-input"), btn = document.getElementById("save-key-btn"), K = "codelion_gemma_key";
-              const s = localStorage.getItem(K); if (s) { input.value = s; btn.textContent = "Saved"; }
-              btn.addEventListener("click", () => { const v = input.value.trim(); if (!v) return; localStorage.setItem(K, v); btn.textContent = "Saved"; });
-            </script>
-          </body>
-          </html>
-          )HTML";
           }
 
           static std::string apply_aliases(std::string line) {
               static const std::vector<std::pair<std::regex, std::string>> rules = {
-                  {std::regex("\\bdirlight\\("), "cl::dirlight(this, "},
-                  {std::regex("\\bpointlight\\("), "cl::pointlight(this, "},
-                  {std::regex("\\bentity\\("), "cl::entity(this, "},
-                  {std::regex("\\bsprite\\("), "cl::sprite(this, "},
-                  {std::regex("\\bcam\\("), "cl::cam(this, "},
-                  {std::regex("\\bbtn\\("), "cl::btn(this, "},
-                  {std::regex("\\blbl\\("), "cl::lbl(this, "},
-                  {std::regex("\\bmove\\b"), "cl::move"},
-                  {std::regex("\\brot\\b"), "cl::rot"},
-                  {std::regex("\\bscale\\b"), "cl::scale"},
-                  {std::regex("\\bcol\\b"), "cl::col"},
-                  {std::regex("\\bsound\\b"), "cl::sound"},
-                  {std::regex("\\bsave\\b"), "cl::save"},
-                  {std::regex("\\bload\\b"), "cl::load"},
-                  {std::regex("\\bprint\\b"), "cl::log"},
-                  {std::regex("\\bvec2\\b"), "ax::Vec2"},
-                  {std::regex("\\bvec3\\b"), "ax::Vec3"},
+                  {std::regex("\\bdirlight\\("),      "cl::dirlight(this, "},
+                  {std::regex("\\bpointlight\\("),    "cl::pointlight(this, "},
+                  {std::regex("\\bentity\\("),        "cl::entity(this, "},
+                  {std::regex("\\bsprite\\("),        "cl::sprite(this, "},
+                  {std::regex("\\bcam\\("),           "cl::cam(this, "},
+                  {std::regex("\\bskybox\\("),        "cl::skybox(this, "},
+                  {std::regex("\\bgroup\\("),         "cl::group(this, "},
+                  {std::regex("\\bdestroy\\("),       "cl::destroy("},
+                  {std::regex("\\bmove\\("),          "cl::move("},
+                  {std::regex("\\bpos\\("),           "cl::setPos("},
+                  {std::regex("\\brot\\("),           "cl::rot("},
+                  {std::regex("\\bscale\\("),         "cl::scale("},
+                  {std::regex("\\blookat\\("),        "cl::lookAt("},
                   {std::regex("\\bhide\\(([^)]+)\\)"), "$1->setVisible(false)"},
-                  {std::regex("\\bshow\\(([^)]+)\\)"), "$1->setVisible(true)"}
+                  {std::regex("\\bshow\\(([^)]+)\\)"), "$1->setVisible(true)"},
+                  {std::regex("\\bbody\\("),          "cl::body("},
+                  {std::regex("\\bforce\\("),         "cl::force("},
+                  {std::regex("\\bvel\\("),           "cl::vel("},
+                  {std::regex("\\bhit\\("),           "cl::hit("},
+                  {std::regex("\\bray\\("),           "cl::ray(this, "},
+                  {std::regex("\\bbtn\\("),           "cl::btn(this, "},
+                  {std::regex("\\blbl\\("),           "cl::lbl(this, "},
+                  {std::regex("\\btext\\("),          "cl::setText("},
+                  {std::regex("\\bbar\\("),           "cl::bar(this, "},
+                  {std::regex("\\bsound\\("),         "cl::sound("},
+                  {std::regex("\\bmusic\\("),         "cl::music("},
+                  {std::regex("\\bsave\\("),          "cl::save("},
+                  {std::regex("\\bload\\("),          "cl::load("},
+                  {std::regex("\\bprint\\("),         "cl::log("},
+                  {std::regex("\\bvec2\\b"),          "ax::Vec2"},
+                  {std::regex("\\bvec3\\b"),          "ax::Vec3"},
+                  {std::regex("\\bcol\\b"),           "cl::col"},
+                  {std::regex("\\bcolor\\.slate\\b"), "cl::Color::Slate"},
+                  {std::regex("\\bcolor\\.sky\\b"),   "cl::Color::Sky"},
+                  {std::regex("\\bcolor\\.red\\b"),   "cl::Color::Red"},
+                  {std::regex("\\bcolor\\.green\\b"), "cl::Color::Green"},
+                  {std::regex("\\bcolor\\.white\\b"), "cl::Color::White"},
+                  {std::regex("\\brand\\("),          "cl::randf("},
+                  {std::regex("\\bclamp\\("),         "std::clamp("},
+                  {std::regex("\\blerp\\("),          "cl::lerp("},
+                  {std::regex("\\bdist\\("),          "cl::dist("},
+                  {std::regex("\\bmouse_pos\\(\\)"),  "cl::Input::mousePos()"},
+                  {std::regex("\\btouch\\(\\)"),      "cl::Input::touch()"}
               };
+
               for (const auto& [pat, repl] : rules) {
                   line = std::regex_replace(line, pat, repl);
               }
-              static const std::regex held_re("\\bheld\\(\"([a-zA-Z])\"\\)");
+
+              static const std::regex input_re("\\b(held|pressed)\\(\"([a-zA-Z0-9_]+)\"\\)");
               std::smatch m;
-              while (std::regex_search(line, m, held_re)) {
-                  char key = static_cast<char>(std::toupper(m[1].str()[0]));
-                  std::string repl = std::string("cl::Input::held(ax::EventKeyboard::KeyCode::KEY_") + key + ")";
+              while (std::regex_search(line, m, input_re)) {
+                  std::string fn = m[1].str();
+                  std::string key = m[2].str();
+                  for (char& c : key) c = static_cast<char>(std::toupper(c));
+                  std::string repl = "cl::Input::" + fn + "(ax::EventKeyboard::KeyCode::KEY_" + key + ")";
                   line.replace(m.position(0), m.length(0), repl);
               }
+
+              static const std::regex if_re("^if\\s+(.+):$");
+              static const std::regex elif_re("^elif\\s+(.+):$");
+              static const std::regex for_re("^for\\s+(\\w+)\\s+in\\s+(\\d+)\\.\\.(\\d+):$");
+
+              if (std::regex_match(line, m, if_re))   return "if (" + m[1].str() + ") {";
+              if (std::regex_match(line, m, elif_re)) return "} else if (" + m[1].str() + ") {";
+              if (line == "else:")                    return "} else {";
+              if (line == "end")                      return "}";
+              if (std::regex_match(line, m, for_re)) {
+                  std::string v = m[1].str();
+                  return "for (int " + v + " = " + m[2].str() + "; " + v + " < " + m[3].str() + "; ++" + v + ") {";
+              }
+
               return line;
           }
 
@@ -159,6 +180,8 @@ jobs:
               bool in_update = false, in_click = false;
               std::string raw;
               static const std::regex click_re("^on_click\\((\\w+)\\):$");
+              static const std::regex every_re("^every\\(([0-9.]+)\\):$");
+              static const std::regex hit_re("^on_hit\\((\\w+),\\s*(\\w+)\\):$");
               static const std::regex assign_re("^(\\w+)\\s*=\\s*(.+)$");
 
               while (std::getline(in, raw)) {
@@ -174,6 +197,18 @@ jobs:
                       if (in_click) init_lines.push_back("    });");
                       in_update = false; in_click = true;
                       init_lines.push_back("    if (" + cm[1].str() + ") " + cm[1].str() + "->addClickEventListener([this](ax::Object*) {");
+                      continue;
+                  }
+                  if (std::regex_match(stripped, cm, every_re)) {
+                      if (in_click) init_lines.push_back("    });");
+                      in_update = false; in_click = true;
+                      init_lines.push_back("    schedule([this](float dt) {");
+                      continue;
+                  }
+                  if (std::regex_match(stripped, cm, hit_re)) {
+                      if (in_click) init_lines.push_back("    });");
+                      in_update = false; in_click = true;
+                      init_lines.push_back("    cl::onHit(this, " + cm[1].str() + ", " + cm[2].str() + ", [this]() {");
                       continue;
                   }
                   std::smatch am;
@@ -209,20 +244,15 @@ jobs:
 
           static int export_project(const std::string& target, const fs::path& input_cl, const fs::path& out_dir) {
               if (transpile_cl(input_cl, out_dir / "Source") != 0) return 1;
-
               if (target == "pwa") {
                   write_pwa_shell(out_dir / "pwa");
-                  std::cout << "[CodeLion] PWA ready at: " << (out_dir / "pwa") << "\n";
                   return 0;
               }
               if (target == "android") {
                   const char* ndk = std::getenv("ANDROID_NDK_HOME");
                   if (!ndk) ndk = std::getenv("ANDROID_NDK_LATEST_HOME");
                   if (!ndk) ndk = std::getenv("ANDROID_NDK_ROOT");
-                  if (!ndk) {
-                      std::cerr << "[CodeLion] Error: Set ANDROID_NDK_HOME.\n";
-                      return 1;
-                  }
+                  if (!ndk) return 1;
                   std::string build_dir = (out_dir / "build-android").string();
                   std::string toolchain = std::string(ndk) + "/build/cmake/android.toolchain.cmake";
                   return run_cmd("cmake -B \"" + build_dir + "\" -G Ninja -DCMAKE_TOOLCHAIN_FILE=\"" + toolchain +
@@ -233,7 +263,6 @@ jobs:
                   std::string build_dir = (out_dir / "build-desktop").string();
                   return run_cmd("cmake -B \"" + build_dir + "\" -DCMAKE_BUILD_TYPE=Release && cmake --build \"" + build_dir + "\"");
               }
-              std::cerr << "[CodeLion] Unknown target: " << target << "\n";
               return 1;
           }
 
@@ -244,10 +273,7 @@ jobs:
                   fs::path out_dir  = (argc >= 5) ? argv[4] : "export";
                   return export_project(target, input_cl, out_dir);
               }
-              if (argc < 3) {
-                  std::cerr << "Usage: codelion export <pwa|android|desktop> [input.cl] [output_dir]\n";
-                  return 1;
-              }
+              if (argc < 3) return 1;
               return transpile_cl(argv[1], argv[2]);
           }
           EOF
@@ -283,7 +309,7 @@ jobs:
 
           printf 'cmake_minimum_required(VERSION 3.20)\nproject(CodeLion LANGUAGES CXX)\nset(CMAKE_CXX_STANDARD 20)\nset(CMAKE_CXX_STANDARD_REQUIRED ON)\nadd_executable(codelion compiler/expand_cl.cpp)\ninstall(TARGETS codelion RUNTIME DESTINATION bin)\n' > CMakeLists.txt
           if [ ! -f "examples/main.cl" ]; then
-            printf 'player = entity("cube", color.slate, vec3(0, 1, 0))\n' > examples/main.cl
+            printf 'player = entity("cube", color.sky, vec3(0, 1, 0))\nbody(player, "dynamic")\n' > examples/main.cl
           fi
 
       - name: Sanity-Check C++20 Syntax
@@ -294,6 +320,7 @@ jobs:
         with:
           name: codelion-source
           path: |
+            AGENTS.md
             compiler/expand_cl.cpp
             wasm/main_wasm.cpp
             CMakeLists.txt
@@ -376,11 +403,6 @@ jobs:
           if [ -z "$NDK" ] && [ -d "$ANDROID_HOME/ndk" ]; then
             NDK="$(ls -d "$ANDROID_HOME/ndk"/* | sort -V | tail -n 1)"
           fi
-          echo "Resolved NDK: $NDK"
-          if [ ! -f "$NDK/build/cmake/android.toolchain.cmake" ]; then
-            echo "ERROR: android.toolchain.cmake not found at $NDK"
-            exit 1
-          fi
           cmake -B build-android-cpp -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a \
@@ -403,6 +425,15 @@ jobs:
     steps:
       - name: Prepare PWA Directories
         run: mkdir -p dist-pwa/downloads
+
+      - name: Download Prepared Source (for AGENTS.md)
+        uses: actions/download-artifact@v4
+        with:
+          name: codelion-source
+          path: src-tmp/
+
+      - name: Copy AGENTS.md to PWA Root
+        run: cp src-tmp/AGENTS.md dist-pwa/AGENTS.md && rm -rf src-tmp
 
       - name: Download WASM Module into PWA Root
         uses: actions/download-artifact@v4
@@ -432,7 +463,7 @@ jobs:
           rm -rf codelion-cli-linux codelion-cli-windows codelion-cli-macos android
           ls -lh
 
-      - name: Generate Darkslate PWA
+      - name: Generate Darkslate PWA (Interactive Read/Write Agent + Full .cl Editor)
         run: |
           mkdir -p dist-pwa
           touch dist-pwa/.nojekyll
@@ -461,8 +492,8 @@ jobs:
           EOF
 
           cat <<'EOF' > dist-pwa/sw.js
-          const CACHE = "codelion-pwa-v4";
-          const ASSETS = ["./", "./index.html", "./manifest.json", "./icon.svg"];
+          const CACHE = "codelion-pwa-v6";
+          const ASSETS = ["./", "./index.html", "./manifest.json", "./icon.svg", "./AGENTS.md"];
           self.addEventListener("install", e => {
             e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)));
             self.skipWaiting();
@@ -494,23 +525,25 @@ jobs:
               #install-btn { background: #10B981; color: #0F172A; border: none; padding: 7px 14px; border-radius: 6px; font-weight: 700; cursor: pointer; display: none; }
               .workspace { width: min(100%, 1100px); display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
               @media (max-width: 768px) { .workspace { grid-template-columns: 1fr; } }
-              #canvas-wrap { height: 320px; background: #1E293B; border: 1px solid #334155; border-radius: 8px; overflow: hidden; }
+              #canvas-wrap { height: 260px; background: #1E293B; border: 1px solid #334155; border-radius: 8px; overflow: hidden; }
               canvas { width: 100%; height: 100%; display: block; }
-              .editor-wrap { display: flex; flex-direction: column; gap: 6px; height: 320px; }
+              .editor-wrap { display: flex; flex-direction: column; gap: 6px; height: 260px; }
               #cl-editor { flex: 1; width: 100%; background: #1E293B; color: #F8FAFC; border: 1px solid #334155; border-radius: 8px; padding: 10px; font-family: ui-monospace, monospace; font-size: 0.9rem; resize: none; }
-              .bar { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; width: min(100%, 1100px); }
+              .bar { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; width: min(100%, 1100px); align-items: center; }
               .dl-btn { background: #1E293B; color: #38BDF8; border: 1px solid #334155; padding: 7px 14px; border-radius: 6px; text-decoration: none; font-size: 0.85rem; font-weight: 600; }
               .dl-btn:hover { background: #334155; }
               input, button { border-radius: 6px; font-size: 0.9rem; }
               input { background: #1E293B; color: #F8FAFC; border: 1px solid #334155; padding: 7px 10px; }
               button { background: #38BDF8; color: #0F172A; border: none; padding: 7px 14px; font-weight: 600; cursor: pointer; }
+              .btn-apply { background: #10B981; color: #0F172A; font-size: 0.78rem; padding: 4px 10px; margin-top: 6px; align-self: flex-start; }
               #api-key-input { width: 250px; }
               #tutor-box { width: min(100%, 1100px); background: #1E293B; border: 1px solid #334155; border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
-              #tutor-log { max-height: 150px; overflow-y: auto; font-size: 0.88rem; line-height: 1.45; display: flex; flex-direction: column; gap: 6px; }
+              #tutor-log { max-height: 220px; overflow-y: auto; font-size: 0.88rem; line-height: 1.45; display: flex; flex-direction: column; gap: 8px; }
               .msg-user { color: #38BDF8; }
-              .msg-ai { color: #E2E8F0; white-space: pre-wrap; }
+              .msg-ai { color: #E2E8F0; white-space: pre-wrap; display: flex; flex-direction: column; }
               #tutor-prompt { flex: 1; min-width: 200px; }
               .meta { font-size: 0.8rem; color: #94A3B8; }
+              label.toggle { font-size: 0.82rem; color: #CBD5E1; display: flex; align-items: center; gap: 6px; cursor: pointer; }
             </style>
           </head>
           <body>
@@ -522,12 +555,17 @@ jobs:
             <div class="workspace">
               <div id="canvas-wrap"><canvas id="canvas" oncontextmenu="event.preventDefault()"></canvas></div>
               <div class="editor-wrap">
-                <textarea id="cl-editor" spellcheck="false" placeholder="Write ConsciseLang (.cl) here...">player = entity("cube", color.slate, vec3(0, 1, 0))
+                <textarea id="cl-editor" inputmode="text" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Write ConsciseLang (.cl) here...">player = entity("cube", color.sky, vec3(0, 1, 0))
+          body(player, "dynamic")
           on_update:
-            if held("d"): move(player, vec3(0.1, 0, 0))</textarea>
+            if held("d"):
+              move(player, vec3(5 * dt, 0, 0))
+            end
+          end</textarea>
                 <div class="bar" style="justify-content: flex-end; width: 100%;">
                   <button id="save-cl-btn">Save .cl</button>
-                  <button id="send-cl-btn">Ask Tutor About Code</button>
+                  <button id="export-pwa-btn">Export PWA (.html)</button>
+                  <button id="send-cl-btn">Review My Code</button>
                 </div>
               </div>
             </div>
@@ -537,30 +575,32 @@ jobs:
               <a class="dl-btn" href="./downloads/codelion-windows.zip" download>Windows CLI (.zip)</a>
               <a class="dl-btn" href="./downloads/codelion-macos.zip" download>macOS CLI (.zip)</a>
               <a class="dl-btn" href="./downloads/codelion-android-arm64.zip" download>Android C++ Export (.zip)</a>
+              <a class="dl-btn" href="./AGENTS.md" target="_blank">AGENTS.md</a>
             </div>
 
             <div class="bar">
               <input id="api-key-input" type="password" placeholder="Gemma AI Studio API key (saved locally)" />
               <button id="save-key-btn">Save Key</button>
+              <label class="toggle"><input type="checkbox" id="auto-write-toggle" checked /> Auto-write agent code to editor</label>
             </div>
 
             <div id="tutor-box">
-              <div id="tutor-log"><div class="meta">CodeLion Gemma Tutor ready. Save your AI Studio API key above and ask anything about ConsciseLang (.cl).</div></div>
+              <div id="tutor-log"><div class="meta">CodeLion Interactive Agent ready. It reads your .cl editor on every prompt and can write code directly back into it.</div></div>
               <div class="bar" style="width:100%">
-                <input id="tutor-prompt" type="text" placeholder="Ask about .cl, entities, input, or C++ export..." />
-                <button id="tutor-send-btn">Ask</button>
+                <input id="tutor-prompt" type="text" placeholder="Ask agent to teach, fix, or write .cl code..." />
+                <button id="tutor-send-btn">Send</button>
               </div>
             </div>
 
             <div class="meta">Powered by CodeLion Engine &bull; ConsciseLang (.cl) &bull; WebGL WASM</div>
 
             <script>
-              ["keydown", "keyup", "keypress"].forEach(evt => {
+              ["keydown", "keyup", "keypress", "beforeinput", "input", "touchstart", "touchend"].forEach(evt => {
                 window.addEventListener(evt, e => {
                   if (e.target && (e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT")) {
                     e.stopImmediatePropagation();
                   }
-                }, true);
+                }, { capture: true, passive: true });
               });
 
               var Module = { canvas: document.getElementById("canvas") };
@@ -589,6 +629,17 @@ jobs:
                 localStorage.setItem(CL_KEY, editor.value);
               });
 
+              document.getElementById("export-pwa-btn").addEventListener("click", () => {
+                const code = editor.value.replace(/</g, "&lt;");
+                const html = "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'/><meta name='viewport' content='width=device-width,initial-scale=1.0'/><meta name='theme-color' content='#0F172A'/><title>CodeLion Game</title><style>body{margin:0;background:#0F172A;color:#F8FAFC;font-family:system-ui,sans-serif;padding:16px}pre{background:#1E293B;border:1px solid #334155;padding:12px;border-radius:8px;overflow:auto}</style></head><body><h2>CodeLion Exported Project</h2><pre>" + code + "</pre></body></html>";
+                const blob = new Blob([html], { type: "text/html" });
+                const a = document.createElement("a");
+                a.href = URL.createObjectURL(blob);
+                a.download = "codelion-export.html";
+                a.click();
+                URL.revokeObjectURL(a.href);
+              });
+
               const K = "codelion_gemma_key";
               const keyInput = document.getElementById("api-key-input");
               const saveBtn = document.getElementById("save-key-btn");
@@ -601,43 +652,75 @@ jobs:
                 saveBtn.textContent = "Saved";
               });
 
+              let agentSpec = "";
+              fetch("./AGENTS.md").then(r => r.text()).then(t => { agentSpec = t; }).catch(() => {});
+
               const log = document.getElementById("tutor-log");
               const promptEl = document.getElementById("tutor-prompt");
               const sendBtn = document.getElementById("tutor-send-btn");
+              const autoWrite = document.getElementById("auto-write-toggle");
 
-              function appendMsg(cls, text) {
+              function extractClBlock(text) {
+                const m = text.match(/```(?:cl|consciselang)?\s*\n([\s\S]*?)```/i);
+                return m ? m[1].trim() : null;
+              }
+
+              function appendMsg(cls, text, clCode) {
                 const d = document.createElement("div");
                 d.className = cls;
-                d.textContent = text;
+                const span = document.createElement("span");
+                span.textContent = text;
+                d.appendChild(span);
+                if (clCode) {
+                  const btn = document.createElement("button");
+                  btn.className = "btn-apply";
+                  btn.textContent = "Apply Code to Editor";
+                  btn.addEventListener("click", () => {
+                    editor.value = clCode;
+                    localStorage.setItem(CL_KEY, clCode);
+                    btn.textContent = "Applied!";
+                  });
+                  d.appendChild(btn);
+                }
                 log.appendChild(d);
                 log.scrollTop = log.scrollHeight;
               }
 
-              async function askTutor(customPrompt) {
+              async function askAgent(customPrompt) {
                 const q = (customPrompt ?? promptEl.value).trim();
                 const key = localStorage.getItem(K) || keyInput.value.trim();
                 if (!q) return;
                 if (!key) { appendMsg("msg-ai", "Please save your AI Studio API key first."); return; }
                 if (customPrompt === undefined) promptEl.value = "";
                 appendMsg("msg-user", "You: " + q);
+
+                const sys = (agentSpec || "You are the CodeLion Engine interactive agent for ConsciseLang (.cl).") +
+                  "\n\nCURRENT EDITOR CODE (.cl):\n```cl\n" + editor.value + "\n```\n\n" +
+                  "If you provide updated or new .cl code, wrap the full script in a ```cl ... ``` fenced block.";
+
                 try {
                   const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemma-3-27b-it:generateContent?key=${encodeURIComponent(key)}`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ contents: [{ parts: [{ text: "You are the CodeLion Engine tutor for ConsciseLang (.cl). Be concise.\n\n" + q }] }] })
+                    body: JSON.stringify({ contents: [{ parts: [{ text: sys + "\n\nUser request: " + q }] }] })
                   });
                   const data = await res.json();
                   const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text || JSON.stringify(data.error || "No response");
-                  appendMsg("msg-ai", "Tutor: " + reply);
+                  const codeBlock = extractClBlock(reply);
+                  if (codeBlock && autoWrite.checked) {
+                    editor.value = codeBlock;
+                    localStorage.setItem(CL_KEY, codeBlock);
+                  }
+                  appendMsg("msg-ai", "Agent: " + reply, codeBlock);
                 } catch (e) {
                   appendMsg("msg-ai", "Error: " + e.message);
                 }
               }
 
-              sendBtn.addEventListener("click", () => askTutor());
-              promptEl.addEventListener("keydown", e => { if (e.key === "Enter") askTutor(); });
+              sendBtn.addEventListener("click", () => askAgent());
+              promptEl.addEventListener("keydown", e => { if (e.key === "Enter") askAgent(); });
               document.getElementById("send-cl-btn").addEventListener("click", () => {
-                askTutor("Review and improve this ConsciseLang (.cl) code:\n\n" + editor.value);
+                askAgent("Review my current .cl code, explain any improvements, and return an improved version.");
               });
             </script>
             <script async src="./codelion.js"></script>
