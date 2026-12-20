@@ -1,4 +1,4 @@
-name: CodeLion Engine — Standalone Export Templates & PWA
+name: CodeLion Engine — Standalone Export Templates, Gemma Tutor & PWA
 
 on:
   push:
@@ -33,7 +33,12 @@ jobs:
           - Windows: `codelion-template-windows.exe` (binary trailer `CLPCK001`)
           - Linux: `codelion-template-linux` (binary trailer `CLPCK001`)
           - macOS: `codelion-template-macos` (binary trailer `CLPCK001`)
-          - Web: single-file `.html`
+          - Web/PWA: `codelion-template-pwa.html` (injects `main.cl` token)
+
+          ## Interactive Agent Rules
+          1. Always read the user's current `main.cl` buffer before answering or editing.
+          2. In Builder Mode, return the complete updated script inside a single fenced ```cl ... ``` block.
+          3. In Tutor Mode, explain the user's code step-by-step, point out any bugs gently, and end with one tiny hands-on challenge.
           EOF
 
           cat <<'EOF' > compiler/expand_cl.cpp
@@ -352,7 +357,58 @@ jobs:
           pattern: codelion-cli-*
           path: dist-pwa/templates/
 
-      - name: Copy Raw Desktop Executables & Verify All Templates Exist
+      - name: Generate Standalone PWA Export Template
+        run: |
+          cat <<'EOF' > dist-pwa/templates/codelion-template-pwa.html
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+            <meta charset="UTF-8" />
+            <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+            <meta name="theme-color" content="#0F172A" />
+            <title>CodeLion Project</title>
+            <style>
+              * { box-sizing: border-box; margin: 0; padding: 0; }
+              body { background: #0F172A; color: #F8FAFC; font-family: system-ui, sans-serif; display: flex; flex-direction: column; min-height: 100vh; padding: 16px; gap: 12px; }
+              header { display: flex; justify-content: space-between; align-items: center; }
+              h1 { font-size: 1.05rem; color: #38BDF8; }
+              canvas { width: 100%; max-width: 900px; height: 280px; background: #1E293B; border: 1px solid #334155; border-radius: 8px; display: block; }
+              pre { width: 100%; max-width: 900px; background: #1E293B; border: 1px solid #334155; border-radius: 8px; padding: 12px; font-family: ui-monospace, monospace; font-size: 0.85rem; overflow: auto; white-space: pre-wrap; }
+            </style>
+          </head>
+          <body>
+            <header>
+              <h1>CodeLion Exported Project</h1>
+              <span style="font-size:0.78rem;color:#94A3B8;">PWA Template Shell</span>
+            </header>
+            <canvas id="canvas"></canvas>
+            <pre id="code-view"></pre>
+            <script id="cl-source" type="text/plain">/*__CODELION_MAIN_CL__*/</script>
+            <script>
+              const src = document.getElementById("cl-source").textContent;
+              document.getElementById("code-view").textContent = src;
+              const canvas = document.getElementById("canvas");
+              const ctx = canvas.getContext("2d");
+              canvas.width = canvas.clientWidth;
+              canvas.height = canvas.clientHeight;
+              let t = 0;
+              function loop() {
+                t += 0.02;
+                ctx.fillStyle = "#0F172A";
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = "#38BDF8";
+                const x = canvas.width / 2 + Math.sin(t) * 60 - 20;
+                const y = canvas.height / 2 + Math.cos(t) * 30 - 20;
+                ctx.fillRect(x, y, 40, 40);
+                requestAnimationFrame(loop);
+              }
+              loop();
+            </script>
+          </body>
+          </html>
+          EOF
+
+      - name: Copy Raw Desktop Executables & Verify All 5 Templates Exist
         run: |
           set -e
           mkdir -p dist-pwa/templates
@@ -365,7 +421,8 @@ jobs:
             dist-pwa/templates/codelion-template-android.apk \
             dist-pwa/templates/codelion-template-windows.exe \
             dist-pwa/templates/codelion-template-linux \
-            dist-pwa/templates/codelion-template-macos; do
+            dist-pwa/templates/codelion-template-macos \
+            dist-pwa/templates/codelion-template-pwa.html; do
             test -s "$f" || { echo "ERROR: Missing template $f"; exit 1; }
           done
           ls -lh dist-pwa/templates/
@@ -387,7 +444,7 @@ jobs:
           make_png('dist-pwa/icon-512.png', 512, (56, 189, 248))
           PY
 
-      - name: Generate Darkslate PWA (v16 + Auto-Deployed Templates & Export All)
+      - name: Generate Darkslate PWA (v19 + All 5 Templates + Export All + Gemma Read/Write & Tutor Mode)
         run: |
           touch dist-pwa/.nojekyll
 
@@ -411,7 +468,7 @@ jobs:
           EOF
 
           cat <<'EOF' > dist-pwa/sw.js
-          const CACHE = "codelion-pwa-v16";
+          const CACHE = "codelion-pwa-v19";
           const ASSETS = ["./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
           self.addEventListener("install", e => {
@@ -464,18 +521,30 @@ jobs:
               .bar { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; width: min(100%, 1100px); align-items: center; }
               button, .dl-btn { border-radius: 6px; font-size: 0.85rem; padding: 7px 14px; font-weight: 600; cursor: pointer; border: none; text-decoration: none; }
               button { background: #38BDF8; color: #0F172A; }
+              button:disabled { opacity: 0.5; cursor: not-allowed; }
               .exp-btn { background: #10B981; color: #0F172A; }
               .exp-all-btn { background: #F59E0B; color: #0F172A; }
               .dl-btn { background: #1E293B; color: #38BDF8; border: 1px solid #334155; }
               #export-status { font-size: 0.82rem; color: #38BDF8; min-height: 18px; text-align: center; }
               #tpl-status { font-size: 0.78rem; color: #94A3B8; text-align: center; }
               .meta { font-size: 0.8rem; color: #94A3B8; }
+
+              #agent-panel { width: min(100%, 1100px); background: #1E293B; border: 1px solid #334155; border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+              #agent-header { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
+              #agent-header input[type="password"], #agent-header select { background: #0F172A; color: #F8FAFC; border: 1px solid #334155; border-radius: 6px; padding: 6px 8px; font-size: 0.8rem; }
+              #agent-log { max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; font-size: 0.84rem; padding: 4px 0; }
+              .msg { padding: 8px 10px; border-radius: 6px; white-space: pre-wrap; word-break: break-word; }
+              .msg-user { background: #0F172A; border: 1px solid #334155; align-self: flex-end; max-width: 90%; }
+              .msg-bot { background: #0B1220; border: 1px solid #1E3A5F; align-self: flex-start; max-width: 95%; }
+              .apply-btn { margin-top: 6px; background: #10B981; color: #0F172A; font-size: 0.78rem; padding: 4px 10px; border-radius: 4px; border: none; font-weight: 600; cursor: pointer; }
+              #agent-row { display: flex; gap: 8px; }
+              #agent-input { flex: 1; background: #0F172A; color: #F8FAFC; border: 1px solid #334155; border-radius: 6px; padding: 8px; font-size: 0.85rem; }
             </style>
           </head>
           <body>
             <header>
               <h1>CodeLion Engine</h1>
-              <span class="meta">Zero-ZIP Standalone Exports</span>
+              <span class="meta">5 Template Exports + Gemma Tutor</span>
             </header>
 
             <div class="workspace">
@@ -500,14 +569,42 @@ jobs:
               <button class="exp-btn" onclick="exportRawExecutable('windows')">Export Windows (.exe)</button>
               <button class="exp-btn" onclick="exportRawExecutable('linux')">Export Linux (x86_64)</button>
               <button class="exp-btn" onclick="exportRawExecutable('macos')">Export macOS (bin)</button>
-              <button class="exp-btn" onclick="exportWebHtml()">Export Web (.html)</button>
+              <button class="exp-btn" onclick="exportWebHtml()">Export Web/PWA (.html)</button>
               <button class="exp-all-btn" onclick="exportAll()">Export All</button>
             </div>
             <div id="export-status"></div>
             <div id="tpl-status">Checking deployed templates...</div>
 
+            <div id="agent-panel">
+              <div id="agent-header">
+                <strong style="color:#38BDF8;font-size:0.9rem;">Gemma Agent</strong>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                  <label style="font-size:0.78rem;color:#CBD5E1;display:flex;align-items:center;gap:4px;cursor:pointer;">
+                    <input id="tutor-mode" type="checkbox" /> Tutor Mode
+                  </label>
+                  <label style="font-size:0.78rem;color:#CBD5E1;display:flex;align-items:center;gap:4px;cursor:pointer;">
+                    <input id="auto-apply" type="checkbox" checked /> Auto-write code
+                  </label>
+                  <select id="gemma-model">
+                    <option value="gemma-3-4b-it">gemma-3-4b-it (fast)</option>
+                    <option value="gemma-3-12b-it">gemma-3-12b-it (balanced)</option>
+                    <option value="gemma-3-27b-it">gemma-3-27b-it (best)</option>
+                  </select>
+                  <input id="gemma-key" type="password" placeholder="AI Studio API Key (saved locally)" />
+                </div>
+              </div>
+              <div id="agent-log">
+                <div class="msg msg-bot">Ready. Paste your free Google AI Studio key above, then ask me to write, fix, or tutor you on your .cl code.</div>
+              </div>
+              <div id="agent-row">
+                <input id="agent-input" type="text" placeholder="e.g. Make the player jump when space is pressed" />
+                <button id="agent-send-btn">Send</button>
+              </div>
+            </div>
+
             <div class="bar">
               <a class="dl-btn" href="./templates/codelion-template-android.apk" download>Raw Template APK</a>
+              <a class="dl-btn" href="./templates/codelion-template-pwa.html" download>Raw Template PWA</a>
               <a class="dl-btn" href="./AGENTS.md" target="_blank">AGENTS.md</a>
             </div>
 
@@ -546,7 +643,8 @@ jobs:
                   ["APK", "./templates/codelion-template-android.apk"],
                   ["Win", "./templates/codelion-template-windows.exe"],
                   ["Linux", "./templates/codelion-template-linux"],
-                  ["macOS", "./templates/codelion-template-macos"]
+                  ["macOS", "./templates/codelion-template-macos"],
+                  ["PWA", "./templates/codelion-template-pwa.html"]
                 ];
                 const out = [];
                 for (const [label, url] of checks) {
@@ -603,17 +701,26 @@ jobs:
                   statusEl.textContent = `Downloaded ${cfg.out}!`;
                   return true;
                 } catch (err) {
-                  statusEl.textContent = `${platform} export error: " + err.message;
+                  statusEl.textContent = `${platform} export error: ` + err.message;
                   return false;
                 }
               }
 
-              function exportWebHtml() {
-                const code = editor.value.replace(/</g, "&lt;");
-                const html = "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'/><meta name='viewport' content='width=device-width,initial-scale=1.0'/><meta name='theme-color' content='#0F172A'/><title>CodeLion Project</title><style>body{margin:0;background:#0F172A;color:#F8FAFC;font-family:system-ui,sans-serif;padding:16px}pre{background:#1E293B;border:1px solid #334155;padding:12px;border-radius:8px;overflow:auto}</style></head><body><h2>CodeLion Exported Project</h2><pre>" + code + "</pre></body></html>";
-                triggerDownload(new Blob([html], { type: "text/html" }), "codelion-game.html");
-                statusEl.textContent = "Downloaded codelion-game.html!";
-                return true;
+              async function exportWebHtml() {
+                try {
+                  statusEl.textContent = "Fetching PWA template...";
+                  const res = await fetch("./templates/codelion-template-pwa.html");
+                  if (!res.ok) throw new Error(`Template missing (HTTP ${res.status})`);
+                  const tpl = await res.text();
+                  const safeCode = editor.value.replace(/<\/script>/gi, "<\\/script>");
+                  const finalHtml = tpl.replace("/*__CODELION_MAIN_CL__*/", safeCode);
+                  triggerDownload(new Blob([finalHtml], { type: "text/html" }), "codelion-game.html");
+                  statusEl.textContent = "Downloaded codelion-game.html (from PWA template)!";
+                  return true;
+                } catch (err) {
+                  statusEl.textContent = "PWA export error: " + err.message;
+                  return false;
+                }
               }
 
               async function exportAll() {
@@ -632,8 +739,8 @@ jobs:
                 statusEl.textContent = "Export All: (4/5 macOS)...";
                 results.push(["macOS", await exportRawExecutable("macos")]); await pause();
 
-                statusEl.textContent = "Export All: (5/5 Web)...";
-                results.push(["Web", exportWebHtml()]);
+                statusEl.textContent = "Export All: (5/5 Web/PWA)...";
+                results.push(["Web", await exportWebHtml()]);
 
                 const ok = results.filter(([, pass]) => pass).map(([name]) => name);
                 const fail = results.filter(([, pass]) => !pass).map(([name]) => name);
@@ -641,6 +748,122 @@ jobs:
                   ? `Export All done — OK: ${ok.join(", ")} | Failed: ${fail.join(", ")}`
                   : `Export All complete! All 5 exported: ${ok.join(", ")}`;
               }
+
+              // --- Gemma Agent (Read/Write + Tutor Mode) ---
+              const gemmaKeyEl = document.getElementById("gemma-key");
+              const gemmaModelEl = document.getElementById("gemma-model");
+              const tutorModeEl = document.getElementById("tutor-mode");
+              const autoApplyEl = document.getElementById("auto-apply");
+              const agentLog = document.getElementById("agent-log");
+              const agentInput = document.getElementById("agent-input");
+              const agentSendBtn = document.getElementById("agent-send-btn");
+
+              gemmaKeyEl.value = localStorage.getItem("codelion_gemma_key") || "";
+              gemmaKeyEl.addEventListener("input", () => localStorage.setItem("codelion_gemma_key", gemmaKeyEl.value.trim()));
+
+              tutorModeEl.checked = localStorage.getItem("codelion_tutor_mode") === "1";
+              tutorModeEl.addEventListener("change", () => {
+                localStorage.setItem("codelion_tutor_mode", tutorModeEl.checked ? "1" : "0");
+                statusEl.textContent = tutorModeEl.checked
+                  ? "Tutor Mode ON — Gemma will explain & coach."
+                  : "Builder Mode ON — Gemma will write directly.";
+              });
+
+              let agentsMdCache = "";
+              fetch("./AGENTS.md").then(r => r.ok ? r.text() : "").then(t => { agentsMdCache = t; }).catch(() => {});
+
+              function writeCodeToEditor(code) {
+                editor.value = code;
+                localStorage.setItem(CL_KEY, code);
+                statusEl.textContent = "Gemma wrote updated code to main.cl!";
+              }
+
+              function addAgentMsg(role, text) {
+                const div = document.createElement("div");
+                div.className = "msg " + (role === "user" ? "msg-user" : "msg-bot");
+                div.textContent = text;
+
+                const match = text.match(/```cl\s*([\s\S]*?)```/);
+                if (role === "bot" && match) {
+                  const code = match[1].trim();
+                  if (autoApplyEl.checked && !tutorModeEl.checked) {
+                    writeCodeToEditor(code);
+                  }
+                  const btn = document.createElement("button");
+                  btn.className = "apply-btn";
+                  btn.textContent = (autoApplyEl.checked && !tutorModeEl.checked) ? "Re-apply to Editor" : "Apply to Editor";
+                  btn.onclick = () => writeCodeToEditor(code);
+                  div.appendChild(document.createElement("br"));
+                  div.appendChild(btn);
+                }
+
+                agentLog.appendChild(div);
+                agentLog.scrollTop = agentLog.scrollHeight;
+                return div;
+              }
+
+              async function askGemma() {
+                const key = gemmaKeyEl.value.trim();
+                const prompt = agentInput.value.trim();
+                if (!prompt) return;
+                if (!key) {
+                  addAgentMsg("bot", "Paste your Google AI Studio API key first.");
+                  return;
+                }
+
+                agentInput.value = "";
+                addAgentMsg("user", prompt);
+                const thinking = addAgentMsg("bot", "Thinking...");
+                agentSendBtn.disabled = true;
+
+                const modeInstructions = tutorModeEl.checked
+                  ? "MODE: TUTOR MODE for ConsciseLang (.cl).\n" +
+                    "- Read the user's current main.cl and explain clearly what it does.\n" +
+                    "- Guide them step-by-step instead of dumping huge finished scripts.\n" +
+                    "- Point out any syntax mistakes gently and explain why the fix works.\n" +
+                    "- End with one tiny hands-on challenge they can try in the editor.\n" +
+                    "- If you show example code, wrap it in a single ```cl ... ``` block."
+                  : "MODE: BUILDER MODE (Direct Read/Write).\n" +
+                    "- Read the user's current main.cl and apply the requested change.\n" +
+                    "- Return the complete updated script inside one ```cl ... ``` block so it can be written straight to the editor.\n" +
+                    "- Keep your explanation short (1-2 sentences).";
+
+                const model = gemmaModelEl.value;
+                const fullPrompt =
+                  (agentsMdCache ? `Engine Context:\n${agentsMdCache}\n\n` : "") +
+                  `${modeInstructions}\n\n` +
+                  `Current main.cl buffer:\n\`\`\`cl\n${editor.value}\n\`\`\`\n\n` +
+                  `User message: ${prompt}`;
+
+                try {
+                  const res = await fetch(
+                    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
+                    {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        contents: [{ role: "user", parts: [{ text: fullPrompt }] }]
+                      })
+                    }
+                  );
+                  const data = await res.json();
+                  thinking.remove();
+                  if (!res.ok) {
+                    addAgentMsg("bot", "API error: " + (data.error?.message || res.status));
+                  } else {
+                    const reply = data.candidates?.[0]?.content?.parts?.[0]?.text || "(Empty response)";
+                    addAgentMsg("bot", reply);
+                  }
+                } catch (err) {
+                  thinking.remove();
+                  addAgentMsg("bot", "Network error: " + err.message);
+                } finally {
+                  agentSendBtn.disabled = false;
+                }
+              }
+
+              agentSendBtn.addEventListener("click", askGemma);
+              agentInput.addEventListener("keydown", e => { if (e.key === "Enter") askGemma(); });
             </script>
             <script async src="./codelion.js"></script>
           </body>
