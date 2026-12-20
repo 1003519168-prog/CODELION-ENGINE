@@ -1,4 +1,4 @@
-name: CodeLion Engine — Standalone Export Templates, Android 16 Signer, AI Tutor & PWA
+name: ConciseLang — Axmol C++20 Compiler, CI Builder (Linux/Windows/Android 16) & PWA
 
 on:
   push:
@@ -6,13 +6,17 @@ on:
   workflow_dispatch:
     inputs:
       main_cl:
-        description: "User main.cl source code (for signed Android 16 APK)"
+        description: "User main.cl source code"
         required: false
         default: ""
-      app_name:
-        description: "Android APK App Name"
+      target:
+        description: "Build target (all, android, linux, windows)"
         required: false
-        default: "CodeLion Game"
+        default: "all"
+      app_name:
+        description: "App / Game Name"
+        required: false
+        default: "ConciseLang App"
 
 permissions:
   contents: read
@@ -23,6 +27,9 @@ concurrency:
   group: "pages"
   cancel-in-progress: false
 
+env:
+  AXMOL_VERSION: "2.2.0"
+
 jobs:
   prepare-source:
     runs-on: ubuntu-latest
@@ -30,200 +37,309 @@ jobs:
       - name: Checkout Repo
         uses: actions/checkout@v4
 
-      - name: Write AGENTS.md, Self-Contained Runtime, WASM & CMakeLists
+      - name: Write AGENTS.md & ConciseLang -> Axmol C++20 Transpiler
         run: |
-          mkdir -p compiler examples wasm
+          mkdir -p compiler examples
 
           cat <<'EOF' > AGENTS.md
-          # CodeLion Engine — Agent Instructions
+          # ConciseLang (.cl) — Agent Instructions
 
-          ## Export Templates (Godot Method — Zero ZIP for Desktop)
-          - Android: `codelion-template-android.apk` (v1+v2+v3 signed via GitHub Actions `workflow_dispatch` for Android 16)
-          - Windows: `codelion-template-windows.exe` (binary trailer `CLPCK001`)
-          - Linux: `codelion-template-linux` (binary trailer `CLPCK001`)
-          - macOS: `codelion-template-macos` (binary trailer `CLPCK001`)
-          - Web/PWA: `codelion-template-pwa.html` (injects `main.cl` token)
+          ConciseLang transpiles `.cl` scripts straight into Axmol C++20 scenes (`MainScene.h` / `MainScene.cpp`) and compiles natively via CMake on GitHub Actions.
 
-          ## Interactive Agent Rules
-          1. Always read the user's current `main.cl` buffer before answering or editing.
-          2. In Builder Mode, return the complete updated script inside a single fenced ```cl ... ``` block.
-          3. In Tutor Mode, explain the user's code step-by-step, point out any bugs gently, and end with one tiny hands-on challenge.
+          ## Supported Syntax
+          - `name = entity("cube", color.sky, vec3(x, y, z))`
+          - `body(name, "dynamic")`
+          - `on_update:` ... `if held("d"):` ... `move(name, vec3(5 * dt, 0, 0))` ... `end` ... `end`
+          - Colors: `color.sky`, `color.red`, `color.green`, `color.amber`, `color.white`
+          - Keys: `"a"`, `"d"`, `"w"`, `"s"`, `"space"`, `"left"`, `"right"`, `"up"`, `"down"`
+
+          ## Rules
+          1. Read the user's current `main.cl` buffer before editing.
+          2. In Builder Mode, return the full updated script in one fenced ```cl ... ``` block.
+          3. In Tutor Mode, explain step-by-step and end with one small challenge.
           EOF
 
-          cat <<'EOF' > compiler/expand_cl.cpp
-          #include <cstdint>
-          #include <cstring>
+          cat <<'EOF' > compiler/conciselang_c.cpp
+          #include <cctype>
           #include <filesystem>
           #include <fstream>
           #include <iostream>
+          #include <regex>
+          #include <sstream>
           #include <string>
+          #include <vector>
 
           namespace fs = std::filesystem;
 
-          static std::string read_embedded_cl(const char* exe_path) {
-              std::ifstream f(exe_path, std::ios::binary | std::ios::ate);
-              if (!f) return "";
-              const auto size = f.tellg();
-              if (size < 16) return "";
-
-              char magic[8];
-              uint64_t len = 0;
-              f.seekg(-8, std::ios::end);
-              f.read(magic, 8);
-              if (std::memcmp(magic, "CLPCK001", 8) != 0) return "";
-
-              f.seekg(-16, std::ios::end);
-              f.read(reinterpret_cast<char*>(&len), 8);
-              if (len == 0 || static_cast<std::streamoff>(len + 16) > size) return "";
-
-              std::string code(len, '\0');
-              f.seekg(-static_cast<std::streamoff>(len + 16), std::ios::end);
-              f.read(code.data(), len);
-              return code;
+          static std::string trim(const std::string& s) {
+              size_t a = 0, b = s.size();
+              while (a < b && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
+              while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+              return s.substr(a, b - a);
           }
 
-          static int transpile_cl(const fs::path& input_cl, const fs::path& out_dir) {
-              std::ifstream in(input_cl);
-              if (!in) {
-                  std::cerr << "[CodeLion] Error: Cannot open " << input_cl << "\n";
-                  return 1;
-              }
-              fs::create_directories(out_dir);
-              std::ofstream hpp(out_dir / "MainScene.hpp");
-              hpp << "#pragma once\nclass MainScene {};\n";
-              std::ofstream cpp(out_dir / "MainScene.cpp");
-              cpp << "#include \"MainScene.hpp\"\n// Generated from " << input_cl.string() << "\n";
-              return 0;
+          static std::string map_color(const std::string& c) {
+              if (c == "color.red")   return "Color4F(0.94f, 0.27f, 0.27f, 1.0f)";
+              if (c == "color.green") return "Color4F(0.06f, 0.73f, 0.51f, 1.0f)";
+              if (c == "color.amber") return "Color4F(0.96f, 0.62f, 0.04f, 1.0f)";
+              if (c == "color.white") return "Color4F(0.97f, 0.98f, 0.99f, 1.0f)";
+              return "Color4F(0.22f, 0.74f, 0.97f, 1.0f)"; // color.sky
+          }
+
+          static std::string map_key(const std::string& k) {
+              if (k == "a") return "EventKeyboard::KeyCode::KEY_A";
+              if (k == "d") return "EventKeyboard::KeyCode::KEY_D";
+              if (k == "w") return "EventKeyboard::KeyCode::KEY_W";
+              if (k == "s") return "EventKeyboard::KeyCode::KEY_S";
+              if (k == "space") return "EventKeyboard::KeyCode::KEY_SPACE";
+              if (k == "left")  return "EventKeyboard::KeyCode::KEY_LEFT_ARROW";
+              if (k == "right") return "EventKeyboard::KeyCode::KEY_RIGHT_ARROW";
+              if (k == "up")    return "EventKeyboard::KeyCode::KEY_UP_ARROW";
+              if (k == "down")  return "EventKeyboard::KeyCode::KEY_DOWN_ARROW";
+              return "EventKeyboard::KeyCode::KEY_D";
           }
 
           int main(int argc, char* argv[]) {
-              std::string embedded = read_embedded_cl(argv[0]);
-              if (!embedded.empty()) {
-                  std::cout << "[CodeLion] Loaded embedded main.cl (" << embedded.size() << " bytes)\n";
-                  std::cout << embedded << "\n";
-                  return 0;
+              if (argc < 3) {
+                  std::cerr << "Usage: conciselang_c <input.cl> <output_source_dir>\n";
+                  return 1;
               }
-              if (argc >= 3) return transpile_cl(argv[1], argv[2]);
-              fs::path default_cl = "main.cl";
-              if (fs::exists(default_cl)) {
-                  std::cout << "[CodeLion] Running " << default_cl << "...\n";
-                  return transpile_cl(default_cl, "out");
+              std::ifstream in(argv[1]);
+              if (!in) {
+                  std::cerr << "[ConciseLang] Cannot open " << argv[1] << "\n";
+                  return 1;
               }
-              std::cout << "CodeLion Runtime Ready. Export from the PWA to embed main.cl.\n";
+              fs::path out_dir = argv[2];
+              fs::create_directories(out_dir);
+
+              std::vector<std::string> init_lines;
+              std::vector<std::string> update_lines;
+              bool in_update = false;
+              int block_depth = 0;
+
+              std::regex re_entity(R"(^(\w+)\s*=\s*entity\(\s*\"(\w+)\"\s*,\s*(color\.\w+)\s*,\s*vec3\(\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^)]+)\s*\)\s*\))");
+              std::regex re_held(R"(^if\s+held\(\s*\"(\w+)\"\s*\)\s*:)");
+              std::regex re_move(R"(^move\(\s*(\w+)\s*,\s*vec3\(\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^)]+)\s*\)\s*\))");
+
+              std::string line;
+              while (std::getline(in, line)) {
+                  std::string t = trim(line);
+                  if (t.empty() || t[0] == '#') continue;
+
+                  std::smatch m;
+                  if (t == "on_update:") {
+                      in_update = true;
+                      block_depth = 1;
+                      continue;
+                  }
+                  if (t == "end") {
+                      if (in_update) {
+                          --block_depth;
+                          if (block_depth > 0) update_lines.push_back("    }");
+                          else in_update = false;
+                      }
+                      continue;
+                  }
+                  if (std::regex_match(t, m, re_entity)) {
+                      std::string name = m[1], col = map_color(m[3]);
+                      std::string x = trim(m[4]), y = trim(m[5]);
+                      init_lines.push_back("    {");
+                      init_lines.push_back("        auto n = DrawNode::create();");
+                      init_lines.push_back("        n->drawSolidRect(Vec2(-24, -24), Vec2(24, 24), " + col + ");");
+                      init_lines.push_back("        n->setPosition(Vec2(origin.x + visibleSize.width * 0.5f + (" + x + ") * 40.0f, origin.y + visibleSize.height * 0.5f + (" + y + ") * 40.0f));");
+                      init_lines.push_back("        this->addChild(n);");
+                      init_lines.push_back("        _entities[\"" + name + "\"] = n;");
+                      init_lines.push_back("    }");
+                      continue;
+                  }
+                  if (in_update && std::regex_match(t, m, re_held)) {
+                      update_lines.push_back("    if (_keys[" + map_key(m[1]) + "]) {");
+                      ++block_depth;
+                      continue;
+                  }
+                  if (in_update && std::regex_match(t, m, re_move)) {
+                      std::string name = m[1], dx = trim(m[2]), dy = trim(m[3]);
+                      update_lines.push_back("        if (auto it = _entities.find(\"" + name + "\"); it != _entities.end()) {");
+                      update_lines.push_back("            it->second->setPosition(it->second->getPosition() + Vec2((" + dx + ") * 40.0f, (" + dy + ") * 40.0f));");
+                      update_lines.push_back("        }");
+                      continue;
+                  }
+              }
+
+              std::ofstream hdr(out_dir / "MainScene.h");
+              hdr << "#pragma once\n"
+                  << "#include \"axmol.h\"\n"
+                  << "#include <unordered_map>\n"
+                  << "#include <string>\n\n"
+                  << "class MainScene : public ax::Scene {\n"
+                  << "public:\n"
+                  << "    bool init() override;\n"
+                  << "    void update(float dt) override;\n"
+                  << "    CREATE_FUNC(MainScene);\n"
+                  << "private:\n"
+                  << "    std::unordered_map<std::string, ax::Node*> _entities;\n"
+                  << "    std::unordered_map<ax::EventKeyboard::KeyCode, bool> _keys;\n"
+                  << "};\n";
+
+              std::ofstream cpp(out_dir / "MainScene.cpp");
+              cpp << "// Generated by ConciseLang -> Axmol C++20\n"
+                  << "#include \"MainScene.h\"\n"
+                  << "USING_NS_AX;\n\n"
+                  << "bool MainScene::init() {\n"
+                  << "    if (!Scene::init()) return false;\n"
+                  << "    auto visibleSize = _director->getVisibleSize();\n"
+                  << "    auto origin = _director->getVisibleOrigin();\n\n"
+                  << "    auto bg = DrawNode::create();\n"
+                  << "    bg->drawSolidRect(origin, origin + visibleSize, Color4F(0.06f, 0.09f, 0.16f, 1.0f));\n"
+                  << "    this->addChild(bg, -1);\n\n";
+              for (auto& l : init_lines) cpp << l << "\n";
+              cpp << "\n    auto kb = EventListenerKeyboard::create();\n"
+                  << "    kb->onKeyPressed  = [this](EventKeyboard::KeyCode c, Event*) { _keys[c] = true; };\n"
+                  << "    kb->onKeyReleased = [this](EventKeyboard::KeyCode c, Event*) { _keys[c] = false; };\n"
+                  << "    _eventDispatcher->addEventListenerWithSceneGraphPriority(kb, this);\n"
+                  << "    this->scheduleUpdate();\n"
+                  << "    return true;\n"
+                  << "}\n\n"
+                  << "void MainScene::update(float dt) {\n";
+              for (auto& l : update_lines) cpp << l << "\n";
+              cpp << "}\n";
+
+              std::cout << "[ConciseLang] Transpiled " << argv[1] << " -> " << out_dir / "MainScene.cpp" << "\n";
               return 0;
           }
           EOF
 
-          cat <<'EOF' > wasm/main_wasm.cpp
-          #include <emscripten/emscripten.h>
-          #include <emscripten/html5.h>
-          #include <GLES2/gl2.h>
-          #include <cmath>
-
-          static float t = 0.0f;
-
-          static void frame() {
-              t += 0.016f;
-              float r = 0.06f + 0.02f * std::sin(t);
-              float g = 0.09f + 0.02f * std::sin(t + 2.0f);
-              float b = 0.16f + 0.04f * std::sin(t + 4.0f);
-              glClearColor(r, g, b, 1.0f);
-              glClear(GL_COLOR_BUFFER_BIT);
-          }
-
-          int main() {
-              EmscriptenWebGLContextAttributes attr;
-              emscripten_webgl_init_context_attributes(&attr);
-              attr.alpha = false;
-              attr.depth = true;
-              EMSCRIPTEN_WEBGL_CONTEXT_HANDLE ctx = emscripten_webgl_create_context("#canvas", &attr);
-              emscripten_webgl_make_context_current(ctx);
-              emscripten_set_main_loop(frame, 0, 1);
-              return 0;
-          }
-          EOF
-
-          printf 'cmake_minimum_required(VERSION 3.20)\nproject(CodeLion LANGUAGES CXX)\nset(CMAKE_CXX_STANDARD 20)\nset(CMAKE_CXX_STANDARD_REQUIRED ON)\nadd_executable(codelion compiler/expand_cl.cpp)\ninstall(TARGETS codelion RUNTIME DESTINATION bin)\n' > CMakeLists.txt
           if [ ! -f "examples/main.cl" ]; then
-            printf 'player = entity("cube", color.sky, vec3(0, 1, 0))\nbody(player, "dynamic")\n' > examples/main.cl
+            cat <<'EOF' > examples/main.cl
+          player = entity("cube", color.sky, vec3(0, 0, 0))
+          body(player, "dynamic")
+          on_update:
+            if held("d"):
+              move(player, vec3(5 * dt, 0, 0))
+            end
+            if held("a"):
+              move(player, vec3(-5 * dt, 0, 0))
+            end
+          end
+          EOF
           fi
 
-      - name: Sanity-Check C++20 Syntax
-        run: g++ -std=c++20 -fsyntax-only compiler/expand_cl.cpp
+      - name: Compile & Verify ConciseLang Transpiler
+        env:
+          INPUT_MAIN_CL: ${{ github.event.inputs.main_cl }}
+        run: |
+          g++ -std=c++20 -O2 compiler/conciselang_c.cpp -o conciselang_c
+          if [ -n "$INPUT_MAIN_CL" ]; then
+            printf '%s\n' "$INPUT_MAIN_CL" > examples/main.cl
+          fi
+          mkdir -p generated-source
+          ./conciselang_c examples/main.cl generated-source
+          cat generated-source/MainScene.cpp
 
-      - name: Upload Prepared Source
+      - name: Upload Prepared Source & Generated Axmol Scene
         uses: actions/upload-artifact@v4
         with:
-          name: codelion-source
+          name: conciselang-source
           path: |
             AGENTS.md
-            compiler/expand_cl.cpp
-            wasm/main_wasm.cpp
-            CMakeLists.txt
+            compiler/conciselang_c.cpp
             examples/main.cl
+            generated-source/MainScene.h
+            generated-source/MainScene.cpp
 
-  build-desktop-templates:
+  build-linux-axmol:
     needs: prepare-source
-    strategy:
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        include:
-          - os: ubuntu-latest
-            target: linux
-          - os: windows-latest
-            target: windows
-          - os: macos-latest
-            target: macos
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: codelion-source
-
-      - name: Build CodeLion Runtime Template (${{ matrix.target }})
-        run: |
-          cmake -B build-engine -DCMAKE_BUILD_TYPE=Release
-          cmake --build build-engine --config Release
-          cmake --install build-engine --prefix dist
-
-      - name: Upload Desktop Template (${{ matrix.target }})
-        uses: actions/upload-artifact@v4
-        with:
-          name: codelion-cli-${{ matrix.target }}
-          path: dist/bin/*
-
-  build-wasm:
-    needs: prepare-source
+    if: github.event_name == 'push' || github.event.inputs.target == 'all' || github.event.inputs.target == 'linux'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: codelion-source
+          name: conciselang-source
 
-      - name: Setup Emscripten
-        uses: mymindstorm/setup-emsdk@v14
+      - name: Cache Axmol Source
+        id: cache-axmol
+        uses: actions/cache@v4
+        with:
+          path: axmol
+          key: axmol-src-${{ env.AXMOL_VERSION }}
 
-      - name: Compile WASM Canvas Module
+      - name: Install Linux Dependencies
         run: |
-          mkdir -p dist-wasm
-          emcc wasm/main_wasm.cpp -O2 \
-            -s USE_WEBGL2=1 \
-            -s ALLOW_MEMORY_GROWTH=1 \
-            -o dist-wasm/codelion.js
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+            libgl1-mesa-dev libgtk-3-dev libasound2-dev libpulse-dev libopenal-dev libfontconfig1-dev \
+            ninja-build cmake
 
-      - name: Upload WASM Bundle
+      - name: Clone Axmol (if not cached)
+        if: steps.cache-axmol.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch v${{ env.AXMOL_VERSION }} https://github.com/axmolengine/axmol.git axmol
+
+      - name: Inject Generated Scene & Build Linux Binary
+        run: |
+          set -e
+          mkdir -p app
+          cp -r axmol/templates/cpp-template-default/* app/
+          cp generated-source/MainScene.h generated-source/MainScene.cpp app/Source/
+          cmake -S app -B build-linux -G Ninja -DAX_ROOT="$PWD/axmol" -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-linux --config Release
+          mkdir -p dist-linux
+          find build-linux/bin -type f -executable -exec cp {} dist-linux/conciselang-app \;
+
+      - name: Upload Linux Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: codelion-wasm
-          path: dist-wasm/*
+          name: conciselang-linux
+          path: dist-linux/conciselang-app
 
-  build-android-template-apk:
+  build-windows-axmol:
     needs: prepare-source
+    if: github.event_name == 'push' || github.event.inputs.target == 'all' || github.event.inputs.target == 'windows'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: conciselang-source
+
+      - name: Cache Axmol Source
+        id: cache-axmol
+        uses: actions/cache@v4
+        with:
+          path: axmol
+          key: axmol-src-${{ env.AXMOL_VERSION }}
+
+      - name: Clone Axmol (if not cached)
+        if: steps.cache-axmol.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          git clone --depth 1 --branch v${{ env.AXMOL_VERSION }} https://github.com/axmolengine/axmol.git axmol
+
+      - name: Inject Generated Scene & Build Windows EXE
+        shell: bash
+        run: |
+          set -e
+          mkdir -p app
+          cp -r axmol/templates/cpp-template-default/* app/
+          cp generated-source/MainScene.h generated-source/MainScene.cpp app/Source/
+          cmake -S app -B build-win -DAX_ROOT="$PWD/axmol" -A x64
+          cmake --build build-win --config Release
+          mkdir -p dist-win
+          find build-win/bin/Release -type f -name "*.exe" -exec cp {} dist-win/conciselang-app.exe \;
+
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: conciselang-windows
+          path: dist-win/conciselang-app.exe
+
+  build-android-axmol:
+    needs: prepare-source
+    if: github.event_name == 'push' || github.event.inputs.target == 'all' || github.event.inputs.target == 'android'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: codelion-source
+          name: conciselang-source
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
@@ -231,221 +347,69 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Cache Axmol Source
+        id: cache-axmol
+        uses: actions/cache@v4
+        with:
+          path: axmol
+          key: axmol-src-${{ env.AXMOL_VERSION }}
+
+      - name: Clone Axmol (if not cached)
+        if: steps.cache-axmol.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch v${{ env.AXMOL_VERSION }} https://github.com/axmolengine/axmol.git axmol
+
       - name: Build & v1+v2+v3 Sign Android 16 APK
         env:
-          INPUT_MAIN_CL: ${{ github.event.inputs.main_cl }}
-          INPUT_APP_NAME: ${{ github.event.inputs.app_name }}
+          AX_ROOT: ${{ github.workspace }}/axmol
         run: |
           set -e
-          mkdir -p android-tpl/src/com/codelion/app android-tpl/assets android-tpl/build/dex android-tpl/build/gen
+          mkdir -p app
+          cp -r axmol/templates/cpp-template-default/* app/
+          cp generated-source/MainScene.h generated-source/MainScene.cpp app/Source/
 
-          APP_NAME="${INPUT_APP_NAME:-CodeLion Game}"
-          APP_NAME_SAFE=$(printf '%s' "$APP_NAME" | sed 's/[&<>"]/ /g')
+          cd app/proj.android
+          chmod +x gradlew
+          ./gradlew assembleRelease -PPROP_TARGET_SDK_VERSION=34 --no-daemon
 
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           BUILD_TOOLS="$(ls -d "$SDK/build-tools"/* | sort -V | tail -n 1)"
-          PLATFORM="$(ls -d "$SDK/platforms"/android-* | sort -V | tail -n 1)"
-          ANDROID_JAR="$PLATFORM/android.jar"
+          RAW_APK="$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)"
 
-          cat <<EOF > android-tpl/AndroidManifest.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-              package="com.codelion.app"
-              android:versionCode="1"
-              android:versionName="1.0">
-              <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
-              <uses-permission android:name="android.permission.INTERNET" />
-              <application android:label="${APP_NAME_SAFE}" android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
-                  <activity android:name=".MainActivity" android:exported="true"
-                      android:configChanges="orientation|screenSize|keyboardHidden">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
-                  </activity>
-              </application>
-          </manifest>
-          EOF
-
-          cat <<'EOF' > android-tpl/src/com/codelion/app/MainActivity.java
-          package com.codelion.app;
-
-          import android.app.Activity;
-          import android.os.Bundle;
-          import android.webkit.WebView;
-          import android.webkit.WebSettings;
-          import java.io.InputStream;
-          import java.nio.charset.StandardCharsets;
-
-          public class MainActivity extends Activity {
-              @Override
-              protected void onCreate(Bundle savedInstanceState) {
-                  super.onCreate(savedInstanceState);
-                  WebView wv = new WebView(this);
-                  WebSettings s = wv.getSettings();
-                  s.setJavaScriptEnabled(true);
-                  s.setDomStorageEnabled(true);
-                  String clCode = "";
-                  try (InputStream is = getAssets().open("main.cl")) {
-                      byte[] buf = new byte[is.available()];
-                      is.read(buf);
-                      clCode = new String(buf, StandardCharsets.UTF_8);
-                  } catch (Exception e) {
-                      clCode = "# No main.cl found";
-                  }
-                  String escaped = clCode.replace("&", "&amp;").replace("<", "&lt;");
-                  String html = "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1.0'/>"
-                      + "<style>body{margin:0;background:#0F172A;color:#F8FAFC;font-family:system-ui,sans-serif;padding:16px}"
-                      + "h2{color:#38BDF8;margin:0 0 12px}pre{background:#1E293B;border:1px solid #334155;padding:12px;border-radius:8px;overflow:auto}</style>"
-                      + "</head><body><h2>CodeLion App</h2><pre>" + escaped + "</pre></body></html>";
-                  wv.loadDataWithBaseURL("https://localhost/", html, "text/html", "UTF-8", null);
-                  setContentView(wv);
-              }
-          }
-          EOF
-
-          if [ -n "$INPUT_MAIN_CL" ]; then
-            printf '%s\n' "$INPUT_MAIN_CL" > android-tpl/assets/main.cl
-          else
-            cp examples/main.cl android-tpl/assets/main.cl
-          fi
-
-          javac -source 8 -target 8 -bootclasspath "$ANDROID_JAR" -d android-tpl/build/gen \
-            android-tpl/src/com/codelion/app/MainActivity.java
-          "$BUILD_TOOLS/d8" --lib "$ANDROID_JAR" --output android-tpl/build/dex \
-            android-tpl/build/gen/com/codelion/app/MainActivity.class
-
-          "$BUILD_TOOLS/aapt2" link -I "$ANDROID_JAR" \
-            --manifest android-tpl/AndroidManifest.xml \
-            -A android-tpl/assets \
-            -o android-tpl/build/unsigned.apk
-
-          (cd android-tpl/build/dex && zip -u ../unsigned.apk classes.dex)
-
-          "$BUILD_TOOLS/zipalign" -f -p 4 android-tpl/build/unsigned.apk android-tpl/build/aligned.apk
-          keytool -genkeypair -v -keystore android-tpl/build/debug.keystore \
+          "$BUILD_TOOLS/zipalign" -f -p 4 "$RAW_APK" aligned.apk
+          keytool -genkeypair -v -keystore debug.keystore \
             -storepass android -alias androiddebugkey -keypass android \
             -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=CodeLion,O=CodeLion,C=US"
-          "$BUILD_TOOLS/apksigner" sign --ks android-tpl/build/debug.keystore \
+            -dname "CN=ConciseLang,O=ConciseLang,C=US"
+          "$BUILD_TOOLS/apksigner" sign --ks debug.keystore \
             --ks-pass pass:android --key-pass pass:android \
             --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
-            --out codelion-template-android.apk android-tpl/build/aligned.apk
-
-          ls -lh codelion-template-android.apk
+            --out "${{ github.workspace }}/conciselang-android.apk" aligned.apk
 
       - name: Upload Signed Android 16 APK
         uses: actions/upload-artifact@v4
         with:
-          name: codelion-template-android
-          path: codelion-template-android.apk
+          name: conciselang-android
+          path: conciselang-android.apk
 
-  build-pwa-bundle:
-    needs: [build-desktop-templates, build-wasm, build-android-template-apk]
+  deploy-pwa:
+    needs: [prepare-source]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Prepare PWA & Templates Directories
-        run: mkdir -p dist-pwa/templates tmp-artifacts
+      - name: Prepare PWA Directory
+        run: mkdir -p dist-pwa
 
-      - name: Download Prepared Source (for AGENTS.md)
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
-          name: codelion-source
+          name: conciselang-source
           path: src-tmp/
 
-      - name: Copy AGENTS.md to PWA Root
+      - name: Copy AGENTS.md
         run: cp src-tmp/AGENTS.md dist-pwa/AGENTS.md && rm -rf src-tmp
-
-      - name: Download WASM Module
-        uses: actions/download-artifact@v4
-        with:
-          name: codelion-wasm
-          path: dist-pwa/
-
-      - name: Download Android Template APK
-        uses: actions/download-artifact@v4
-        with:
-          name: codelion-template-android
-          path: tmp-artifacts/android/
-
-      - name: Download Desktop Templates
-        uses: actions/download-artifact@v4
-        with:
-          pattern: codelion-cli-*
-          path: tmp-artifacts/desktop/
-
-      - name: Generate Standalone PWA Export Template
-        run: |
-          cat <<'EOF' > dist-pwa/templates/codelion-template-pwa.html
-          <!DOCTYPE html>
-          <html lang="en">
-          <head>
-            <meta charset="UTF-8" />
-            <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-            <meta name="theme-color" content="#0F172A" />
-            <title>CodeLion Project</title>
-            <style>
-              * { box-sizing: border-box; margin: 0; padding: 0; }
-              body { background: #0F172A; color: #F8FAFC; font-family: system-ui, sans-serif; display: flex; flex-direction: column; min-height: 100vh; padding: 16px; gap: 12px; }
-              header { display: flex; justify-content: space-between; align-items: center; }
-              h1 { font-size: 1.05rem; color: #38BDF8; }
-              canvas { width: 100%; max-width: 900px; height: 280px; background: #1E293B; border: 1px solid #334155; border-radius: 8px; display: block; }
-              pre { width: 100%; max-width: 900px; background: #1E293B; border: 1px solid #334155; border-radius: 8px; padding: 12px; font-family: ui-monospace, monospace; font-size: 0.85rem; overflow: auto; white-space: pre-wrap; }
-            </style>
-          </head>
-          <body>
-            <header>
-              <h1>CodeLion Exported Project</h1>
-              <span style="font-size:0.78rem;color:#94A3B8;">PWA Template Shell</span>
-            </header>
-            <canvas id="canvas"></canvas>
-            <pre id="code-view"></pre>
-            <script id="cl-source" type="text/plain">/*__CODELION_MAIN_CL__*/</script>
-            <script>
-              const src = document.getElementById("cl-source").textContent;
-              document.getElementById("code-view").textContent = src;
-              const canvas = document.getElementById("canvas");
-              const ctx = canvas.getContext("2d");
-              canvas.width = canvas.clientWidth;
-              canvas.height = canvas.clientHeight;
-              let t = 0;
-              function loop() {
-                t += 0.02;
-                ctx.fillStyle = "#0F172A";
-                ctx.fillRect(0, 0, canvas.width, canvas.height);
-                ctx.fillStyle = "#38BDF8";
-                const x = canvas.width / 2 + Math.sin(t) * 60 - 20;
-                const y = canvas.height / 2 + Math.cos(t) * 30 - 20;
-                ctx.fillRect(x, y, 40, 40);
-                requestAnimationFrame(loop);
-              }
-              loop();
-            </script>
-          </body>
-          </html>
-          EOF
-
-      - name: Copy Raw Binary Files (No Folders) & Verify
-        run: |
-          set -e
-          find tmp-artifacts/android -type f -name "codelion-template-android.apk" -exec cp -f {} dist-pwa/templates/codelion-template-android.apk \;
-          find tmp-artifacts/desktop/codelion-cli-windows -type f -name "*.exe" -exec cp -f {} dist-pwa/templates/codelion-template-windows.exe \;
-          find tmp-artifacts/desktop/codelion-cli-linux -type f -name "codelion" -exec cp -f {} dist-pwa/templates/codelion-template-linux \;
-          find tmp-artifacts/desktop/codelion-cli-macos -type f -name "codelion" -exec cp -f {} dist-pwa/templates/codelion-template-macos \;
-          rm -rf tmp-artifacts
-
-          for f in \
-            dist-pwa/templates/codelion-template-android.apk \
-            dist-pwa/templates/codelion-template-windows.exe \
-            dist-pwa/templates/codelion-template-linux \
-            dist-pwa/templates/codelion-template-macos \
-            dist-pwa/templates/codelion-template-pwa.html; do
-            [ -f "$f" ] && [ -s "$f" ] || { echo "ERROR: $f is missing or is a folder!"; exit 1; }
-          done
-          ls -lh dist-pwa/templates/
 
       - name: Generate PNG Icons
         run: |
@@ -464,56 +428,25 @@ jobs:
           make_png('dist-pwa/icon-512.png', 512, (56, 189, 248))
           PY
 
-      - name: Generate Darkslate PWA (v23 + Dynamic AI Models + Friend Token Paste + Android 16 CI Signer)
+      - name: Generate ConciseLang PWA (v24 + Axmol CI Poller + JSZip + Dynamic AI)
         run: |
           touch dist-pwa/.nojekyll
 
           cat <<'EOF' > dist-pwa/manifest.json
           {
             "id": "./index.html",
-            "name": "CodeLion Engine",
-            "short_name": "CodeLion",
+            "name": "ConciseLang",
+            "short_name": "ConciseLang",
             "start_url": "./index.html",
             "scope": "./",
             "display": "standalone",
             "background_color": "#0F172A",
             "theme_color": "#0F172A",
-            "orientation": "any",
             "icons": [
-              { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-              { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-              { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+              { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png" },
+              { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png" }
             ]
           }
-          EOF
-
-          cat <<'EOF' > dist-pwa/sw.js
-          const CACHE = "codelion-pwa-v23";
-          const ASSETS = ["./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
-
-          self.addEventListener("install", e => {
-            e.waitUntil(
-              caches.open(CACHE).then(c =>
-                Promise.all(ASSETS.map(url => c.add(url).catch(() => {})))
-              )
-            );
-            self.skipWaiting();
-          });
-
-          self.addEventListener("activate", e => {
-            e.waitUntil(
-              caches.keys()
-                .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
-                .then(() => self.clients.claim())
-            );
-          });
-
-          self.addEventListener("fetch", e => {
-            if (e.request.method !== "GET") return;
-            e.respondWith(
-              caches.match(e.request).then(cached => cached || fetch(e.request))
-            );
-          });
           EOF
 
           cat <<'EOF' > dist-pwa/index.html
@@ -525,34 +458,26 @@ jobs:
             <meta name="theme-color" content="#0F172A" />
             <link rel="manifest" href="./manifest.json" />
             <link rel="icon" href="./icon-192.png" type="image/png" />
-            <title>CodeLion — Standalone Export Engine</title>
+            <title>ConciseLang — Axmol C++20 Compiler</title>
+            <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
             <style>
               * { box-sizing: border-box; margin: 0; padding: 0; }
               body { background: #0F172A; color: #F8FAFC; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; min-height: 100vh; padding: 12px; gap: 10px; }
-              header { width: min(100%, 1100px); display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-              header h1 { font-size: 1.1rem; color: #38BDF8; letter-spacing: 0.02em; }
-              .workspace { width: min(100%, 1100px); display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-              @media (max-width: 768px) { .workspace { grid-template-columns: 1fr; } }
-              #canvas-wrap { height: 260px; background: #1E293B; border: 1px solid #334155; border-radius: 8px; overflow: hidden; }
-              canvas { width: 100%; height: 100%; display: block; }
-              .editor-wrap { display: flex; flex-direction: column; gap: 6px; height: 260px; }
-              #cl-editor { flex: 1; width: 100%; background: #1E293B; color: #F8FAFC; border: 1px solid #334155; border-radius: 8px; padding: 10px; font-family: ui-monospace, monospace; font-size: 0.9rem; resize: none; }
-              .bar { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; width: min(100%, 1100px); align-items: center; }
-              button, .dl-btn { border-radius: 6px; font-size: 0.85rem; padding: 7px 14px; font-weight: 600; cursor: pointer; border: none; text-decoration: none; }
+              header { width: min(100%, 1000px); display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+              header h1 { font-size: 1.15rem; color: #38BDF8; }
+              #cl-editor { width: min(100%, 1000px); height: 260px; background: #1E293B; color: #F8FAFC; border: 1px solid #334155; border-radius: 8px; padding: 12px; font-family: ui-monospace, monospace; font-size: 0.9rem; resize: vertical; }
+              .bar { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; width: min(100%, 1000px); align-items: center; }
+              button, .dl-btn { border-radius: 6px; font-size: 0.85rem; padding: 8px 14px; font-weight: 600; cursor: pointer; border: none; text-decoration: none; }
               button { background: #38BDF8; color: #0F172A; }
               button:disabled { opacity: 0.5; cursor: not-allowed; }
               .exp-btn { background: #10B981; color: #0F172A; }
-              .exp-all-btn { background: #F59E0B; color: #0F172A; }
               .dl-btn { background: #1E293B; color: #38BDF8; border: 1px solid #334155; }
-              input.key-in { background: #0F172A; color: #F8FAFC; border: 1px solid #334155; border-radius: 6px; padding: 6px 8px; font-size: 0.8rem; min-width: 200px; }
-              #export-status { font-size: 0.82rem; color: #38BDF8; min-height: 18px; text-align: center; }
-              #tpl-status { font-size: 0.78rem; color: #94A3B8; text-align: center; }
-              .meta { font-size: 0.8rem; color: #94A3B8; }
-
-              #agent-panel { width: min(100%, 1100px); background: #1E293B; border: 1px solid #334155; border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+              input.key-in { background: #0F172A; color: #F8FAFC; border: 1px solid #334155; border-radius: 6px; padding: 7px 9px; font-size: 0.8rem; min-width: 210px; }
+              #build-status { font-size: 0.85rem; color: #38BDF8; min-height: 20px; text-align: center; }
+              #agent-panel { width: min(100%, 1000px); background: #1E293B; border: 1px solid #334155; border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
               #agent-header { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
-              #agent-header select { background: #0F172A; color: #F8FAFC; border: 1px solid #334155; border-radius: 6px; padding: 6px 8px; font-size: 0.8rem; max-width: 260px; }
-              #agent-log { max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; font-size: 0.84rem; padding: 4px 0; }
+              #agent-header select { background: #0F172A; color: #F8FAFC; border: 1px solid #334155; border-radius: 6px; padding: 6px 8px; font-size: 0.8rem; max-width: 240px; }
+              #agent-log { max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; font-size: 0.84rem; }
               .msg { padding: 8px 10px; border-radius: 6px; white-space: pre-wrap; word-break: break-word; }
               .msg-user { background: #0F172A; border: 1px solid #334155; align-self: flex-end; max-width: 90%; }
               .msg-bot { background: #0B1220; border: 1px solid #1E3A5F; align-self: flex-start; max-width: 95%; }
@@ -563,379 +488,217 @@ jobs:
           </head>
           <body>
             <header>
-              <h1>CodeLion Engine</h1>
-              <span class="meta">Android 16 Signed CI + 4 Instant Exports + AI Tutor</span>
+              <h1>ConciseLang (.cl) → Axmol C++20</h1>
+              <a class="dl-btn" href="./AGENTS.md" target="_blank">Language Spec</a>
             </header>
 
-            <div class="workspace">
-              <div id="canvas-wrap"><canvas id="canvas" oncontextmenu="event.preventDefault()"></canvas></div>
-              <div class="editor-wrap">
-                <textarea id="cl-editor" spellcheck="false">player = entity("cube", color.sky, vec3(0, 1, 0))
+            <textarea id="cl-editor" spellcheck="false">player = entity("cube", color.sky, vec3(0, 0, 0))
           body(player, "dynamic")
           on_update:
             if held("d"):
               move(player, vec3(5 * dt, 0, 0))
             end
+            if held("a"):
+              move(player, vec3(-5 * dt, 0, 0))
+            end
           end</textarea>
-                <div class="bar" style="justify-content: flex-end; width: 100%;">
-                  <button id="save-cl-btn">Save .cl</button>
-                  <button id="download-cl-btn">Download .cl</button>
-                </div>
-              </div>
-            </div>
 
             <div class="bar">
               <input id="gh-token" class="key-in" type="password" placeholder="Friend Token (paste once)" />
-              <button type="button" onclick="pasteToken()" style="padding:6px 10px;">Paste</button>
-              <button class="exp-btn" onclick="buildSignedApkViaGitHub()">Build &amp; Sign Android 16 (.apk)</button>
-              <button class="exp-btn" onclick="exportRawExecutable('windows')">Export Windows (.exe)</button>
-              <button class="exp-btn" onclick="exportRawExecutable('linux')">Export Linux (x86_64)</button>
-              <button class="exp-btn" onclick="exportRawExecutable('macos')">Export macOS (bin)</button>
-              <button class="exp-btn" onclick="exportWebHtml()">Export Web/PWA (.html)</button>
-              <button class="exp-all-btn" onclick="exportAll()">Export All</button>
+              <button type="button" onclick="pasteToken()">Paste</button>
+              <button class="exp-btn" onclick="buildViaGitHub('android', 'conciselang-android', 'conciselang-app.apk')">Build Android 16 (.apk)</button>
+              <button class="exp-btn" onclick="buildViaGitHub('linux', 'conciselang-linux', 'conciselang-app')">Build Linux</button>
+              <button class="exp-btn" onclick="buildViaGitHub('windows', 'conciselang-windows', 'conciselang-app.exe')">Build Windows (.exe)</button>
             </div>
-            <div id="export-status"></div>
-            <div id="tpl-status">Checking deployed templates...</div>
+            <div id="build-status"></div>
 
             <div id="agent-panel">
               <div id="agent-header">
-                <strong style="color:#38BDF8;font-size:0.9rem;">AI Agent</strong>
+                <strong style="color:#38BDF8;font-size:0.9rem;">ConciseLang AI</strong>
                 <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
                   <label style="font-size:0.78rem;color:#CBD5E1;display:flex;align-items:center;gap:4px;cursor:pointer;">
                     <input id="tutor-mode" type="checkbox" /> Tutor Mode
                   </label>
-                  <label style="font-size:0.78rem;color:#CBD5E1;display:flex;align-items:center;gap:4px;cursor:pointer;">
-                    <input id="auto-apply" type="checkbox" checked /> Auto-write code
-                  </label>
-                  <select id="gemma-model">
-                    <option value="gemini-flash-latest">Paste API key to load models</option>
-                  </select>
-                  <input id="gemma-key" class="key-in" type="password" placeholder="AI Studio API Key (saved locally)" />
+                  <select id="gemma-model"><option value="gemini-flash-latest">Paste API key to load models</option></select>
+                  <input id="gemma-key" class="key-in" type="password" placeholder="AI Studio API Key" />
                 </div>
               </div>
               <div id="agent-log">
-                <div class="msg msg-bot">Ready. Paste your free Google AI Studio key above (available models load automatically), then ask me to write, fix, or tutor you on your .cl code.</div>
+                <div class="msg msg-bot">Paste your AI Studio key to load available models, then ask me to write or explain your .cl code.</div>
               </div>
               <div id="agent-row">
-                <input id="agent-input" type="text" placeholder="e.g. Make the player jump when space is pressed" />
+                <input id="agent-input" type="text" placeholder="e.g. Add a red enemy cube on the right" />
                 <button id="agent-send-btn">Send</button>
               </div>
             </div>
 
-            <div class="bar">
-              <a class="dl-btn" href="./templates/codelion-template-android.apk" download>Latest Signed APK</a>
-              <a class="dl-btn" href="./templates/codelion-template-pwa.html" download>Raw Template PWA</a>
-              <a class="dl-btn" href="./AGENTS.md" target="_blank">AGENTS.md</a>
-            </div>
-
             <script>
-              var Module = { canvas: document.getElementById("canvas") };
-              if ("serviceWorker" in navigator) {
-                navigator.serviceWorker.register("./sw.js", { scope: "./" }).catch(() => {});
-              }
-
-              const editor = document.getElementById("cl-editor");
-              const statusEl = document.getElementById("export-status");
-              const tplStatusEl = document.getElementById("tpl-status");
-              const ghTokenEl = document.getElementById("gh-token");
-              const CL_KEY = "codelion_last_cl";
               const GH_REPO = "1003519168-prog/CODELION-ENGINE";
+              const editor = document.getElementById("cl-editor");
+              const statusEl = document.getElementById("build-status");
+              const ghTokenEl = document.getElementById("gh-token");
+              const CL_KEY = "conciselang_last_cl";
 
               const savedCl = localStorage.getItem(CL_KEY);
               if (savedCl) editor.value = savedCl;
+              editor.addEventListener("input", () => localStorage.setItem(CL_KEY, editor.value));
 
-              ghTokenEl.value = localStorage.getItem("codelion_gh_token") || "";
-              ghTokenEl.addEventListener("input", () => {
-                localStorage.setItem("codelion_gh_token", ghTokenEl.value.trim());
-              });
+              ghTokenEl.value = localStorage.getItem("conciselang_gh_token") || "";
+              ghTokenEl.addEventListener("input", () => localStorage.setItem("conciselang_gh_token", ghTokenEl.value.trim()));
 
               async function pasteToken() {
                 try {
-                  const text = (await navigator.clipboard.readText()).trim();
-                  if (!text) return;
-                  ghTokenEl.value = text;
-                  localStorage.setItem("codelion_gh_token", text);
-                  statusEl.textContent = "Token saved locally! Tap Build & Sign Android 16 (.apk).";
-                } catch {
-                  statusEl.textContent = "Long-press the token box and tap Paste.";
-                }
+                  const t = (await navigator.clipboard.readText()).trim();
+                  if (!t) return;
+                  ghTokenEl.value = t;
+                  localStorage.setItem("conciselang_gh_token", t);
+                  statusEl.textContent = "Token saved locally.";
+                } catch { statusEl.textContent = "Long-press token box and paste."; }
               }
-
-              document.getElementById("save-cl-btn").addEventListener("click", () => {
-                localStorage.setItem(CL_KEY, editor.value);
-                statusEl.textContent = "Saved main.cl locally.";
-              });
-
-              document.getElementById("download-cl-btn").addEventListener("click", () => {
-                triggerDownload(new Blob([editor.value], { type: "text/plain" }), "main.cl");
-              });
 
               function triggerDownload(blob, filename) {
                 const a = document.createElement("a");
                 a.href = URL.createObjectURL(blob);
                 a.download = filename;
                 a.click();
-                setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+                setTimeout(() => URL.revokeObjectURL(a.href), 1500);
               }
 
-              async function checkTemplates() {
-                const checks = [
-                  ["APK", "./templates/codelion-template-android.apk"],
-                  ["Win", "./templates/codelion-template-windows.exe"],
-                  ["Linux", "./templates/codelion-template-linux"],
-                  ["macOS", "./templates/codelion-template-macos"],
-                  ["PWA", "./templates/codelion-template-pwa.html"]
-                ];
-                const out = [];
-                for (const [label, url] of checks) {
-                  try {
-                    const r = await fetch(url, { method: "HEAD" });
-                    out.push(`${label}: ${r.ok ? "OK" : r.status}`);
-                  } catch {
-                    out.push(`${label}: ERR`);
-                  }
-                }
-                tplStatusEl.textContent = "Templates — " + out.join(" | ");
-              }
-              checkTemplates();
-
-              async function buildSignedApkViaGitHub() {
+              async function buildViaGitHub(target, artifactName, outFile) {
                 const token = ghTokenEl.value.trim();
-                if (!token) {
-                  statusEl.textContent = "Paste your Friend Token first.";
-                  return false;
-                }
-                statusEl.textContent = "Triggering Android 16 v1+v2+v3 APK build on GitHub Actions...";
-                try {
-                  const res = await fetch(`https://api.github.com/repos/${GH_REPO}/actions/workflows/Bootstrap.yml/dispatches`, {
-                    method: "POST",
-                    headers: {
-                      "Authorization": `Bearer ${token}`,
-                      "Accept": "application/vnd.github+json",
-                      "Content-Type": "application/json"
-                    },
-                    body: JSON.stringify({
-                      ref: "main",
-                      inputs: { main_cl: editor.value, app_name: "CodeLion Game" }
-                    })
-                  });
-                  if (res.status === 204) {
-                    statusEl.innerHTML =
-                      `Build started! Grab your signed Android 16 APK in ~30s from <a href="https://github.com/${GH_REPO}/actions/workflows/Bootstrap.yml" target="_blank" style="color:#10B981;">GitHub Actions</a>.`;
-                    return true;
-                  }
-                  const err = await res.text();
-                  throw new Error(`HTTP ${res.status}: ${err}`);
-                } catch (err) {
-                  statusEl.textContent = "APK build trigger error: " + err.message;
-                  return false;
-                }
-              }
-
-              async function exportRawExecutable(platform) {
-                const map = {
-                  windows: { url: "./templates/codelion-template-windows.exe", out: "codelion-game.exe",    check: b => b[0] === 0x4D && b[1] === 0x5A },
-                  linux:   { url: "./templates/codelion-template-linux",       out: "codelion-game.x86_64", check: b => b[0] === 0x7F && b[1] === 0x45 && b[2] === 0x4C && b[3] === 0x46 },
-                  macos:   { url: "./templates/codelion-template-macos",       out: "codelion-game-macos",  check: b => (b[0] === 0xCF && b[1] === 0xFA) || (b[0] === 0xCA && b[1] === 0xFE) }
+                if (!token) { statusEl.textContent = "Paste your Friend Token first."; return; }
+                const headers = {
+                  "Authorization": `Bearer ${token}`,
+                  "Accept": "application/vnd.github+json",
+                  "Content-Type": "application/json"
                 };
-                const cfg = map[platform];
-                if (!cfg) return false;
+
                 try {
-                  statusEl.textContent = `Fetching ${platform} template...`;
-                  const res = await fetch(cfg.url);
-                  if (!res.ok) throw new Error(`Template missing (HTTP ${res.status})`);
-                  const exeBytes = new Uint8Array(await res.arrayBuffer());
-                  if (!cfg.check(exeBytes)) {
-                    throw new Error(`Invalid ${platform} binary header (got folder/HTML instead of executable).`);
+                  const startTime = Date.now() - 5000;
+                  statusEl.textContent = `Triggering Axmol C++20 ${target} build...`;
+                  const dRes = await fetch(
+                    `https://api.github.com/repos/${GH_REPO}/actions/workflows/Bootstrap.yml/dispatches`,
+                    {
+                      method: "POST",
+                      headers,
+                      body: JSON.stringify({ ref: "main", inputs: { main_cl: editor.value, target, app_name: "ConciseLang App" } })
+                    }
+                  );
+                  if (dRes.status !== 204) throw new Error(`Dispatch HTTP ${dRes.status}: ${await dRes.text()}`);
+
+                  let runId = null;
+                  for (let i = 0; i < 15; i++) {
+                    await new Promise(r => setTimeout(r, 3000));
+                    statusEl.textContent = `Waiting for GitHub Actions run... (${i + 1}/15)`;
+                    const runsRes = await fetch(
+                      `https://api.github.com/repos/${GH_REPO}/actions/workflows/Bootstrap.yml/runs?event=workflow_dispatch&per_page=5`,
+                      { headers }
+                    );
+                    const runsData = await runsRes.json();
+                    const match = (runsData.workflow_runs || []).find(r => new Date(r.created_at).getTime() >= startTime);
+                    if (match) { runId = match.id; break; }
                   }
-                  const clBytes = new TextEncoder().encode(editor.value);
-                  const magic = new TextEncoder().encode("CLPCK001");
-                  const lenBuf = new ArrayBuffer(8);
-                  new DataView(lenBuf).setBigUint64(0, BigInt(clBytes.length), true);
-                  const lenBytes = new Uint8Array(lenBuf);
+                  if (!runId) throw new Error("Triggered run not found.");
 
-                  const finalBlob = new Blob([exeBytes, clBytes, lenBytes, magic], { type: "application/octet-stream" });
-                  triggerDownload(finalBlob, cfg.out);
-                  statusEl.textContent = `Downloaded ${cfg.out} (verified binary)!`;
-                  return true;
+                  let conclusion = null;
+                  for (let i = 0; i < 120; i++) {
+                    const cRes = await fetch(`https://api.github.com/repos/${GH_REPO}/actions/runs/${runId}`, { headers });
+                    const cData = await cRes.json();
+                    if (cData.status === "completed") { conclusion = cData.conclusion; break; }
+                    statusEl.textContent = `Compiling ${target} with Axmol + CMake (${cData.status})...`;
+                    await new Promise(r => setTimeout(r, 5000));
+                  }
+                  if (conclusion !== "success") throw new Error(`Build failed (${conclusion}).`);
+
+                  statusEl.textContent = "Downloading artifact...";
+                  const aRes = await fetch(`https://api.github.com/repos/${GH_REPO}/actions/runs/${runId}/artifacts`, { headers });
+                  const aData = await aRes.json();
+                  const art = (aData.artifacts || []).find(a => a.name === artifactName);
+                  if (!art) throw new Error(`Artifact ${artifactName} not found.`);
+
+                  const zRes = await fetch(art.archive_download_url, { headers });
+                  if (!zRes.ok) throw new Error(`Download HTTP ${zRes.status}`);
+                  const zip = await JSZip.loadAsync(await zRes.arrayBuffer());
+                  const entry = Object.values(zip.files).find(f => !f.dir);
+                  if (!entry) throw new Error("Empty artifact zip.");
+
+                  const bytes = await entry.async("uint8array");
+                  const mime = outFile.endsWith(".apk") ? "application/vnd.android.package-archive" : "application/octet-stream";
+                  triggerDownload(new Blob([bytes], { type: mime }), outFile);
+                  statusEl.textContent = `Downloaded ${outFile}!`;
                 } catch (err) {
-                  statusEl.textContent = `${platform} export error: ` + err.message;
-                  return false;
+                  statusEl.textContent = `Build error: ${err.message}`;
                 }
               }
 
-              async function exportWebHtml() {
-                try {
-                  statusEl.textContent = "Fetching PWA template...";
-                  const res = await fetch("./templates/codelion-template-pwa.html");
-                  if (!res.ok) throw new Error(`Template missing (HTTP ${res.status})`);
-                  const tpl = await res.text();
-                  const safeCode = editor.value.replace(/<\/script>/gi, "<\\/script>");
-                  const finalHtml = tpl.replace("/*__CODELION_MAIN_CL__*/", safeCode);
-                  triggerDownload(new Blob([finalHtml], { type: "text/html" }), "codelion-game.html");
-                  statusEl.textContent = "Downloaded codelion-game.html (from PWA template)!";
-                  return true;
-                } catch (err) {
-                  statusEl.textContent = "PWA export error: " + err.message;
-                  return false;
-                }
-              }
-
-              async function exportAll() {
-                const results = [];
-                const pause = () => new Promise(r => setTimeout(r, 600));
-
-                statusEl.textContent = "Export All: starting (1/5 Android 16 CI)...";
-                results.push(["Android", await buildSignedApkViaGitHub()]); await pause();
-
-                statusEl.textContent = "Export All: (2/5 Windows)...";
-                results.push(["Windows", await exportRawExecutable("windows")]); await pause();
-
-                statusEl.textContent = "Export All: (3/5 Linux)...";
-                results.push(["Linux", await exportRawExecutable("linux")]); await pause();
-
-                statusEl.textContent = "Export All: (4/5 macOS)...";
-                results.push(["macOS", await exportRawExecutable("macos")]); await pause();
-
-                statusEl.textContent = "Export All: (5/5 Web/PWA)...";
-                results.push(["Web", await exportWebHtml()]);
-
-                const ok = results.filter(([, pass]) => pass).map(([name]) => name);
-                const fail = results.filter(([, pass]) => !pass).map(([name]) => name);
-                statusEl.textContent = fail.length
-                  ? `Export All done — OK: ${ok.join(", ")} | Failed: ${fail.join(", ")}`
-                  : `Export All complete! All 5 triggered/exported: ${ok.join(", ")}`;
-              }
-
-              // --- AI Agent (Dynamic Model Loader + Read/Write + Tutor Mode) ---
+              // --- Dynamic AI Agent ---
               const gemmaKeyEl = document.getElementById("gemma-key");
               const gemmaModelEl = document.getElementById("gemma-model");
               const tutorModeEl = document.getElementById("tutor-mode");
-              const autoApplyEl = document.getElementById("auto-apply");
               const agentLog = document.getElementById("agent-log");
               const agentInput = document.getElementById("agent-input");
               const agentSendBtn = document.getElementById("agent-send-btn");
 
-              gemmaKeyEl.value = localStorage.getItem("codelion_gemma_key") || "";
-              gemmaKeyEl.addEventListener("input", () => localStorage.setItem("codelion_gemma_key", gemmaKeyEl.value.trim()));
+              gemmaKeyEl.value = localStorage.getItem("conciselang_ai_key") || "";
+              gemmaKeyEl.addEventListener("input", () => localStorage.setItem("conciselang_ai_key", gemmaKeyEl.value.trim()));
 
               async function loadAvailableModels() {
                 const key = gemmaKeyEl.value.trim();
                 if (!key) return;
                 try {
-                  const res = await fetch(
-                    `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`
-                  );
+                  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`);
                   const data = await res.json();
                   if (!res.ok || !Array.isArray(data.models)) return;
-
                   const usable = data.models
                     .filter(m => (m.supportedGenerationMethods || []).includes("generateContent"))
                     .map(m => ({ id: m.name.replace(/^models\//, ""), label: m.displayName || m.name }));
-
                   if (!usable.length) return;
-
                   gemmaModelEl.innerHTML = "";
                   for (const m of usable) {
                     const opt = document.createElement("option");
-                    opt.value = m.id;
-                    opt.textContent = `${m.id} (${m.label})`;
+                    opt.value = m.id; opt.textContent = m.id;
                     gemmaModelEl.appendChild(opt);
                   }
-
-                  const saved = localStorage.getItem("codelion_model");
-                  if (saved && usable.some(m => m.id === saved)) {
-                    gemmaModelEl.value = saved;
-                  } else {
-                    const preferred =
-                      usable.find(m => m.id.includes("flash-latest")) ||
-                      usable.find(m => m.id.includes("flash")) ||
-                      usable[0];
-                    gemmaModelEl.value = preferred.id;
-                  }
-                } catch (err) {
-                  console.warn("Could not load models:", err);
-                }
+                  const pref = usable.find(m => m.id.includes("flash-latest")) || usable.find(m => m.id.includes("flash")) || usable[0];
+                  gemmaModelEl.value = pref.id;
+                } catch {}
               }
-
               gemmaKeyEl.addEventListener("change", loadAvailableModels);
-              gemmaModelEl.addEventListener("change", () => localStorage.setItem("codelion_model", gemmaModelEl.value));
               loadAvailableModels();
 
-              tutorModeEl.checked = localStorage.getItem("codelion_tutor_mode") === "1";
-              tutorModeEl.addEventListener("change", () => {
-                localStorage.setItem("codelion_tutor_mode", tutorModeEl.checked ? "1" : "0");
-                statusEl.textContent = tutorModeEl.checked
-                  ? "Tutor Mode ON — AI will explain & coach."
-                  : "Builder Mode ON — AI will write directly.";
-              });
+              let agentsMd = "";
+              fetch("./AGENTS.md").then(r => r.ok ? r.text() : "").then(t => agentsMd = t).catch(() => {});
 
-              let agentsMdCache = "";
-              fetch("./AGENTS.md").then(r => r.ok ? r.text() : "").then(t => { agentsMdCache = t; }).catch(() => {});
-
-              function writeCodeToEditor(code) {
-                editor.value = code;
-                localStorage.setItem(CL_KEY, code);
-                statusEl.textContent = "AI wrote updated code to main.cl!";
-              }
-
-              function addAgentMsg(role, text) {
-                const div = document.createElement("div");
-                div.className = "msg " + (role === "user" ? "msg-user" : "msg-bot");
-                div.textContent = text;
-
-                const match = text.match(/```cl\s*([\s\S]*?)```/);
-                if (role === "bot" && match) {
-                  const code = match[1].trim();
-                  if (autoApplyEl.checked && !tutorModeEl.checked) {
-                    writeCodeToEditor(code);
-                  }
-                  const btn = document.createElement("button");
-                  btn.className = "apply-btn";
-                  btn.textContent = (autoApplyEl.checked && !tutorModeEl.checked) ? "Re-apply to Editor" : "Apply to Editor";
-                  btn.onclick = () => writeCodeToEditor(code);
-                  div.appendChild(document.createElement("br"));
-                  div.appendChild(btn);
+              function addMsg(role, text) {
+                const d = document.createElement("div");
+                d.className = "msg " + (role === "user" ? "msg-user" : "msg-bot");
+                d.textContent = text;
+                const m = text.match(/```cl\s*([\s\S]*?)```/);
+                if (role === "bot" && m) {
+                  const b = document.createElement("button");
+                  b.className = "apply-btn";
+                  b.textContent = "Apply to Editor";
+                  b.onclick = () => { editor.value = m[1].trim(); localStorage.setItem(CL_KEY, editor.value); };
+                  d.appendChild(document.createElement("br"));
+                  d.appendChild(b);
                 }
-
-                agentLog.appendChild(div);
+                agentLog.appendChild(d);
                 agentLog.scrollTop = agentLog.scrollHeight;
-                return div;
+                return d;
               }
 
-              async function askGemma() {
+              async function askAI() {
                 const key = gemmaKeyEl.value.trim();
-                const prompt = agentInput.value.trim();
-                if (!prompt) return;
-                if (!key) {
-                  addAgentMsg("bot", "Paste your Google AI Studio API key first.");
-                  return;
-                }
-
+                const q = agentInput.value.trim();
+                if (!q || !key) return;
                 agentInput.value = "";
-                addAgentMsg("user", prompt);
-                const thinking = addAgentMsg("bot", "Thinking...");
+                addMsg("user", q);
+                const thinking = addMsg("bot", "Thinking...");
                 agentSendBtn.disabled = true;
-
-                const modeInstructions = tutorModeEl.checked
-                  ? "MODE: TUTOR MODE for ConsciseLang (.cl).\n" +
-                    "- Read the user's current main.cl and explain clearly what it does.\n" +
-                    "- Guide them step-by-step instead of dumping huge finished scripts.\n" +
-                    "- Point out any syntax mistakes gently and explain why the fix works.\n" +
-                    "- End with one tiny hands-on challenge they can try in the editor.\n" +
-                    "- If you show example code, wrap it in a single ```cl ... ``` block."
-                  : "MODE: BUILDER MODE (Direct Read/Write).\n" +
-                    "- Read the user's current main.cl and apply the requested change.\n" +
-                    "- Return the complete updated script inside one ```cl ... ``` block so it can be written straight to the editor.\n" +
-                    "- Keep your explanation short (1-2 sentences).";
-
+                const mode = tutorModeEl.checked
+                  ? "MODE: TUTOR. Explain step-by-step and end with one tiny challenge."
+                  : "MODE: BUILDER. Return the updated script in one ```cl ... ``` block.";
                 const model = gemmaModelEl.value || "gemini-flash-latest";
-                const fullPrompt =
-                  (agentsMdCache ? `Engine Context:\n${agentsMdCache}\n\n` : "") +
-                  `${modeInstructions}\n\n` +
-                  `Current main.cl buffer:\n\`\`\`cl\n${editor.value}\n\`\`\`\n\n` +
-                  `User message: ${prompt}`;
-
                 try {
                   const res = await fetch(
                     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
@@ -943,39 +706,26 @@ jobs:
                       method: "POST",
                       headers: { "Content-Type": "application/json" },
                       body: JSON.stringify({
-                        contents: [{ role: "user", parts: [{ text: fullPrompt }] }]
+                        contents: [{ role: "user", parts: [{ text: `${agentsMd}\n\n${mode}\n\nCurrent main.cl:\n\`\`\`cl\n${editor.value}\n\`\`\`\n\nUser: ${q}` }] }]
                       })
                     }
                   );
                   const data = await res.json();
                   thinking.remove();
-                  if (!res.ok) {
-                    addAgentMsg("bot", "API error: " + (data.error?.message || res.status));
-                  } else {
-                    const reply = data.candidates?.[0]?.content?.parts?.[0]?.text || "(Empty response)";
-                    addAgentMsg("bot", reply);
-                  }
-                } catch (err) {
+                  addMsg("bot", res.ok ? (data.candidates?.[0]?.content?.parts?.[0]?.text || "(empty)") : ("API error: " + (data.error?.message || res.status)));
+                } catch (e) {
                   thinking.remove();
-                  addAgentMsg("bot", "Network error: " + err.message);
+                  addMsg("bot", "Network error: " + e.message);
                 } finally {
                   agentSendBtn.disabled = false;
                 }
               }
-
-              agentSendBtn.addEventListener("click", askGemma);
-              agentInput.addEventListener("keydown", e => { if (e.key === "Enter") askGemma(); });
+              agentSendBtn.addEventListener("click", askAI);
+              agentInput.addEventListener("keydown", e => { if (e.key === "Enter") askAI(); });
             </script>
-            <script async src="./codelion.js"></script>
           </body>
           </html>
           EOF
-
-      - name: Upload All-in-One PWA Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: codelion-pwa-all-in-one
-          path: dist-pwa/
 
       - name: Upload Pages Artifact
         uses: actions/upload-pages-artifact@v3
