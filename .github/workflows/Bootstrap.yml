@@ -16,401 +16,9 @@ on:
           - android
           - desktop
 
-permissions:
-  contents: write
-
 jobs:
-  # 1. Update Repo with Improved CodeLion Engine Source
-  update-engine-source:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Repo
-        uses: actions/checkout@v4
-
-      - name: Write Improved CodeLion Runtime, Translator & Spec
-        run: |
-          mkdir -p docs compiler runtime templates examples
-
-          # 1. docs/cl_aliases.md — Full ConsciseLang (.cl) Alias Spec
-          cat << 'EOF' > docs/cl_aliases.md
-          # ConsciseLang (.cl) Alias Spec — CodeLion Engine
-          Style: Pure shorthand English. No raw C++ inside .cl files.
-
-          | .cl Shorthand | Axmol C++ Target | Purpose |
-          | :--- | :--- | :--- |
-          | `entity(model, color, pos)` | `cl::entity(scene, ...)` | 3D mesh (`ax::MeshRenderer`) |
-          | `sprite(img, pos)` | `cl::sprite(scene, ...)` | 2D sprite (`ax::Sprite`) |
-          | `dirlight(dir, color)` | `cl::dirlight(scene, ...)` | Directional sunlight |
-          | `pointlight(pos, color)` | `cl::pointlight(scene, ...)` | Omni point light |
-          | `cam(pos, look_at)` | `cl::cam(scene, ...)` | 3D perspective camera |
-          | `btn(text, pos)` | `cl::btn(scene, ...)` | Minimalistic darkslate button |
-          | `lbl(text, pos)` | `cl::lbl(scene, ...)` | Darkslate text label |
-          | `vec2(x, y)` / `vec3(x, y, z)` | `ax::Vec2` / `ax::Vec3` | 2D / 3D vectors |
-          | `held("w")` | `cl::Input::held(KEY_W)` | Continuous key check |
-          | `move(obj, delta)` | `cl::move(obj, delta)` | Translate 3D/2D position |
-          | `rot(obj, deg)` | `cl::rot(obj, deg)` | Rotate entity in degrees |
-          | `scale(obj, factor)` | `cl::scale(obj, factor)` | Uniform scale |
-          | `hide(obj)` / `show(obj)` | `obj->setVisible(false/true)` | Toggle visibility |
-          | `col(obj, type)` | `cl::col(obj, type)` | Attach collider (`"box"`, `"sphere"`) |
-          | `sound(file)` | `cl::sound(file)` | Play SFX / audio clip |
-          | `save(key, val)` | `cl::save(key, val)` | Save string/number to device |
-          | `load(key, default)` | `cl::load(key, default)` | Load saved value from device |
-          | `print(msg)` | `cl::log(msg)` | Debug log output |
-          | `on_update:` | `void update(float dt) override` | Frame loop |
-          | `on_click(btn):` | `btn->addClickEventListener(...)` | Button click callback |
-          EOF
-
-          # 2. runtime/CodeLion.hpp — Full Axmol Runtime Wrappers + Darkslate + Save/Load + Audio
-          cat << 'EOF' > runtime/CodeLion.hpp
-          #pragma once
-          #include "axmol.h"
-          #include "ui/CocosGUI.h"
-          #include "audio/AudioEngine.h"
-          #include <string>
-          #include <unordered_map>
-
-          namespace color {
-              inline const ax::Color3B deep_slate = {15, 23, 42};    // #0F172A
-              inline const ax::Color3B slate      = {30, 41, 59};    // #1E293B
-              inline const ax::Color3B border     = {51, 65, 85};    // #334155
-              inline const ax::Color3B text       = {248, 250, 252}; // #F8FAFC
-              inline const ax::Color3B muted      = {148, 163, 184}; // #94A3B8
-              inline const ax::Color3B accent     = {56, 189, 248};  // #38BDF8
-              inline const ax::Color3B white      = {255, 255, 255};
-          }
-
-          namespace cl {
-              struct Input {
-                  static inline std::unordered_map<ax::EventKeyboard::KeyCode, bool> keys;
-
-                  static void init(ax::Scene* scene) {
-                      auto listener = ax::EventListenerKeyboard::create();
-                      listener->onKeyPressed = [](ax::EventKeyboard::KeyCode code, ax::Event*) {
-                          keys[code] = true;
-                      };
-                      listener->onKeyReleased = [](ax::EventKeyboard::KeyCode code, ax::Event*) {
-                          keys[code] = false;
-                      };
-                      scene->getEventDispatcher()->addEventListenerWithSceneGraphPriority(listener, scene);
-                  }
-
-                  static bool held(ax::EventKeyboard::KeyCode k) {
-                      auto it = keys.find(k);
-                      return it != keys.end() && it->second;
-                  }
-              };
-
-              inline void applyDarkslateBg(ax::Scene* scene) {
-                  auto bg = ax::LayerColor::create(ax::Color4B(15, 23, 42, 255));
-                  scene->addChild(bg, -100);
-              }
-
-              // 3D & 2D Primitives
-              inline ax::MeshRenderer* entity(ax::Scene* scene, const std::string& model, const ax::Color3B& col, const ax::Vec3& pos) {
-                  auto e = ax::MeshRenderer::create(model);
-                  if (e) {
-                      e->setColor(col);
-                      e->setPosition3D(pos);
-                      scene->addChild(e);
-                  }
-                  return e;
-              }
-
-              inline ax::Sprite* sprite(ax::Scene* scene, const std::string& img, const ax::Vec2& pos) {
-                  auto s = ax::Sprite::create(img);
-                  if (s) {
-                      s->setPosition(pos);
-                      scene->addChild(s);
-                  }
-                  return s;
-              }
-
-              // Lighting & Camera
-              inline ax::DirectionLight* dirlight(ax::Scene* scene, const ax::Vec3& dir, const ax::Color3B& col) {
-                  auto l = ax::DirectionLight::create(dir, col);
-                  if (l) scene->addChild(l);
-                  return l;
-              }
-
-              inline ax::PointLight* pointlight(ax::Scene* scene, const ax::Vec3& pos, const ax::Color3B& col) {
-                  auto l = ax::PointLight::create(pos, col, 100.0f);
-                  if (l) scene->addChild(l);
-                  return l;
-              }
-
-              inline ax::Camera* cam(ax::Scene* scene, const ax::Vec3& pos, const ax::Vec3& look_at) {
-                  auto size = ax::Director::getInstance()->getVisibleSize();
-                  auto c = ax::Camera::createPerspective(60.0f, size.width / size.height, 0.1f, 1000.0f);
-                  if (c) {
-                      c->setCameraFlag(ax::CameraFlag::USER1);
-                      c->setPosition3D(pos);
-                      c->lookAt(look_at);
-                      scene->addChild(c);
-                  }
-                  return c;
-              }
-
-              // Minimalistic Darkslate UI
-              inline ax::ui::Button* btn(ax::Scene* scene, const std::string& title, const ax::Vec2& pos) {
-                  auto size = ax::Director::getInstance()->getVisibleSize();
-                  auto b = ax::ui::Button::create();
-                  b->setTitleText(title);
-                  b->setTitleColor(color::text);
-                  b->setTitleFontSize(18);
-                  b->setPosition(ax::Vec2(size.width * 0.5f + pos.x * size.width * 0.5f,
-                                          size.height * 0.5f + pos.y * size.height * 0.5f));
-                  scene->addChild(b, 10);
-                  return b;
-              }
-
-              inline ax::ui::Text* lbl(ax::Scene* scene, const std::string& text, const ax::Vec2& pos) {
-                  auto size = ax::Director::getInstance()->getVisibleSize();
-                  auto l = ax::ui::Text::create(text, "Arial", 18);
-                  l->setColor(color::text);
-                  l->setPosition(ax::Vec2(size.width * 0.5f + pos.x * size.width * 0.5f,
-                                          size.height * 0.5f + pos.y * size.height * 0.5f));
-                  scene->addChild(l, 10);
-                  return l;
-              }
-
-              // Transforms & Physics Hook
-              inline void move(ax::Node* obj, const ax::Vec3& delta) {
-                  if (obj) obj->setPosition3D(obj->getPosition3D() + delta);
-              }
-
-              inline void rot(ax::Node* obj, const ax::Vec3& deg) {
-                  if (obj) obj->setRotation3D(obj->getRotation3D() + deg);
-              }
-
-              inline void scale(ax::Node* obj, float factor) {
-                  if (obj) obj->setScale(factor);
-              }
-
-              inline void col(ax::Node* obj, const std::string& type) {
-                  (void)obj; (void)type; // Hook for Physics3D/Box2D expansion
-              }
-
-              // Audio, Save/Load, Logging
-              inline int sound(const std::string& file) {
-                  return ax::AudioEngine::play2d(file);
-              }
-
-              inline void save(const std::string& key, const std::string& val) {
-                  auto ud = ax::UserDefault::getInstance();
-                  ud->setStringForKey(key.c_str(), val);
-                  ud->flush();
-              }
-
-              inline std::string load(const std::string& key, const std::string& fallback = "") {
-                  return ax::UserDefault::getInstance()->getStringForKey(key.c_str(), fallback);
-              }
-
-              inline void log(const std::string& msg) {
-                  ax::log("[CodeLion] %s", msg.c_str());
-              }
-          }
-          EOF
-
-          # 3. compiler/expand_cl.cpp — Pure C++20 ConsciseLang translator
-          cat << 'EOF' > compiler/expand_cl.cpp
-          #include <cctype>
-          #include <filesystem>
-          #include <fstream>
-          #include <iostream>
-          #include <regex>
-          #include <string>
-          #include <vector>
-
-          namespace fs = std::filesystem;
-
-          static std::string trim(const std::string& s) {
-              const auto start = s.find_first_not_of(" \t\r\n");
-              if (start == std::string::npos) return "";
-              const auto end = s.find_last_not_of(" \t\r\n");
-              return s.substr(start, end - start + 1);
-          }
-
-          static std::string apply_aliases(std::string line) {
-              static const std::vector<std::pair<std::regex, std::string>> rules = {
-                  {std::regex(R"(\bdirlight\()"), "cl::dirlight(this, "},
-                  {std::regex(R"(\bpointlight\()"), "cl::pointlight(this, "},
-                  {std::regex(R"(\bentity\()"), "cl::entity(this, "},
-                  {std::regex(R"(\bsprite\()"), "cl::sprite(this, "},
-                  {std::regex(R"(\bcam\()"), "cl::cam(this, "},
-                  {std::regex(R"(\bbtn\()"), "cl::btn(this, "},
-                  {std::regex(R"(\blbl\()"), "cl::lbl(this, "},
-                  {std::regex(R"(\bmove\b)"), "cl::move"},
-                  {std::regex(R"(\brot\b)"), "cl::rot"},
-                  {std::regex(R"(\bscale\b)"), "cl::scale"},
-                  {std::regex(R"(\bcol\b)"), "cl::col"},
-                  {std::regex(R"(\bsound\b)"), "cl::sound"},
-                  {std::regex(R"(\bsave\b)"), "cl::save"},
-                  {std::regex(R"(\bload\b)"), "cl::load"},
-                  {std::regex(R"(\bprint\b)"), "cl::log"},
-                  {std::regex(R"(\bvec2\b)"), "ax::Vec2"},
-                  {std::regex(R"(\bvec3\b)"), "ax::Vec3"},
-                  {std::regex(R"(\bhide\(([^)]+)\))"), "$1->setVisible(false)"},
-                  {std::regex(R"(\bshow\(([^)]+)\))"), "$1->setVisible(true)"}
-              };
-              for (const auto& [pat, repl] : rules) {
-                  line = std::regex_replace(line, pat, repl);
-              }
-              static const std::regex held_re(R"(\bheld\(\"([a-zA-Z])\"\))");
-              std::smatch m;
-              while (std::regex_search(line, m, held_re)) {
-                  char key = static_cast<char>(std::toupper(m[1].str()[0]));
-                  std::string repl = std::string("cl::Input::held(ax::EventKeyboard::KeyCode::KEY_") + key + ")";
-                  line.replace(m.position(0), m.length(0), repl);
-              }
-              return line;
-          }
-
-          int main(int argc, char* argv[]) {
-              if (argc < 3) {
-                  std::cerr << "Usage: codelion <input.cl> <output_dir>\n";
-                  return 1;
-              }
-              std::ifstream in(argv[1]);
-              if (!in) {
-                  std::cerr << "Error: Cannot open " << argv[1] << "\n";
-                  return 1;
-              }
-
-              fs::path out_dir(argv[2]);
-              fs::create_directories(out_dir);
-
-              std::vector<std::string> members, init_lines, update_lines;
-              bool in_update = false, in_click = false;
-              std::string raw;
-              static const std::regex click_re(R"(^on_click\((\w+)\):$)");
-              static const std::regex assign_re(R"(^(\w+)\s*=\s*(.+)$)");
-
-              while (std::getline(in, raw)) {
-                  std::string stripped = trim(raw);
-                  if (stripped.empty() || stripped[0] == '#') continue;
-
-                  if (stripped == "on_update:") {
-                      if (in_click) { init_lines.push_back("    });"); in_click = false; }
-                      in_update = true;
-                      continue;
-                  }
-
-                  std::smatch cm;
-                  if (std::regex_match(stripped, cm, click_re)) {
-                      if (in_click) init_lines.push_back("    });");
-                      in_update = false;
-                      in_click = true;
-                      init_lines.push_back("    if (" + cm[1].str() + ") " + cm[1].str() + "->addClickEventListener([this](ax::Object*) {");
-                      continue;
-                  }
-
-                  std::smatch am;
-                  if (!in_update && !in_click && std::regex_match(stripped, am, assign_re)) {
-                      std::string var_name = am[1].str();
-                      std::string rhs = apply_aliases(am[2].str());
-                      members.push_back("    decltype(" + rhs + ") " + var_name + " = nullptr;");
-                      init_lines.push_back("    " + var_name + " = " + rhs + ";");
-                      continue;
-                  }
-
-                  std::string line = apply_aliases(stripped);
-                  if (in_update) {
-                      update_lines.push_back("    " + line + ";");
-                  } else if (in_click) {
-                      init_lines.push_back("        " + line + ";");
-                  } else {
-                      init_lines.push_back("    " + line + ";");
-                  }
-              }
-              if (in_click) init_lines.push_back("    });");
-
-              std::ofstream hpp(out_dir / "MainScene.hpp");
-              hpp << "// Auto-generated by CodeLion Engine (ConsciseLang C++20)\n#pragma once\n#include \"CodeLion.hpp\"\n\n";
-              hpp << "class MainScene : public ax::Scene {\npublic:\n";
-              hpp << "    CREATE_FUNC(MainScene);\n";
-              hpp << "    bool init() override;\n";
-              hpp << "    void update(float dt) override;\n";
-              hpp << "private:\n";
-              for (const auto& m : members) hpp << m << "\n";
-              hpp << "};\n";
-
-              std::ofstream cpp(out_dir / "MainScene.cpp");
-              cpp << "// Auto-generated by CodeLion Engine (ConsciseLang C++20)\n#include \"MainScene.hpp\"\n\n";
-              cpp << "bool MainScene::init() {\n";
-              cpp << "    if (!Scene::init()) return false;\n";
-              cpp << "    cl::applyDarkslateBg(this);\n";
-              cpp << "    cl::Input::init(this);\n";
-              for (const auto& l : init_lines) cpp << l << "\n";
-              cpp << "    scheduleUpdate();\n    return true;\n}\n\n";
-              cpp << "void MainScene::update(float dt) {\n";
-              for (const auto& l : update_lines) cpp << l << "\n";
-              cpp << "}\n";
-
-              std::cout << "CodeLion generated MainScene.hpp and MainScene.cpp in " << out_dir << "\n";
-              return 0;
-          }
-          EOF
-
-          # 4. templates/AppDelegate.cpp
-          cat << 'EOF' > templates/AppDelegate.cpp
-          #include "axmol.h"
-          #include "MainScene.hpp"
-
-          class CodeLionApp : private ax::Application {
-          public:
-              bool applicationDidFinishLaunching() override {
-                  auto director = ax::Director::getInstance();
-                  auto glview = director->getGLView();
-                  if (!glview) {
-                      glview = ax::GLViewImpl::createWithRect("CodeLion Game", ax::Rect(0, 0, 1280, 720));
-                      director->setGLView(glview);
-                  }
-                  director->setAnimationInterval(1.0f / 60.0f);
-                  director->runWithScene(MainScene::create());
-                  return true;
-              }
-              void applicationDidEnterBackground() override { ax::Director::getInstance()->stopAnimation(); }
-              void applicationWillEnterForeground() override { ax::Director::getInstance()->startAnimation(); }
-          };
-          EOF
-
-          # 5. examples/main.cl — Demo using all core features
-          cat << 'EOF' > examples/main.cl
-          # CodeLion — ConsciseLang (.cl) Full Feature Demo
-          camera = cam(vec3(0, 3, 6), vec3(0, 1, 0))
-          sun = dirlight(vec3(-1, -1, -0.5), color.white)
-          player = entity("cube", color.slate, vec3(0, 1, 0))
-          scale(player, 1.2)
-          col(player, "box")
-          title = lbl("CodeLion Ready", vec2(0, 0.8))
-          play_btn = btn("Play", vec2(0, -0.4))
-
-          on_click(play_btn):
-              hide(play_btn)
-              sound("start.wav")
-              save("last_state", "started")
-              print("Game started!")
-
-          on_update:
-              rot(player, vec3(0, 45 * dt, 0))
-              move(player, vec3((held("d") - held("a")) * 5 * dt, 0, 0))
-          EOF
-
-      - name: Commit & Push Updated Engine Files
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add docs/ compiler/ runtime/ templates/ examples/
-          if ! git diff --cached --quiet; then
-            git commit -m "feat: upgrade CodeLion runtime (audio, save/load, scale, log) and .cl translator"
-            git push
-          else
-            echo "No changes to commit."
-          fi
-
-  # 2. Desktop C++20 CodeLion CLI (Linux, Windows, macOS)
+  # 1. Desktop C++20 CodeLion CLI (Linux, Windows, macOS)
   build-cli:
-    needs: update-engine-source
     if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'desktop'
     strategy:
       matrix:
@@ -424,32 +32,50 @@ jobs:
             target: macos
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
+      - name: Checkout Repo
+        uses: actions/checkout@v4
+
+      - name: Ensure CMakeLists.txt Exists
+        shell: bash
+        run: |
+          if [ ! -f "CMakeLists.txt" ]; then
+            cat << 'EOF' > CMakeLists.txt
+          cmake_minimum_required(VERSION 3.20)
+          project(CodeLion LANGUAGES CXX)
+          set(CMAKE_CXX_STANDARD 20)
+          set(CMAKE_CXX_STANDARD_REQUIRED ON)
+          add_executable(codelion compiler/expand_cl.cpp)
+          install(TARGETS codelion RUNTIME DESTINATION bin)
+          EOF
+          fi
+
       - name: Configure & Build CodeLion CLI
         run: |
           cmake -B build-engine -DCMAKE_BUILD_TYPE=Release
           cmake --build build-engine --config Release
           cmake --install build-engine --prefix dist
-      - uses: actions/upload-artifact@v4
+
+      - name: Upload CodeLion CLI (${{ matrix.target }})
+        uses: actions/upload-artifact@v4
         with:
           name: codelion-cli-${{ matrix.target }}
           path: dist/bin/*
 
-  # 3. Android C++ CMake Export (SDK + NDK)
+  # 2. Android C++ CMake Export (SDK + NDK)
   export-android-cpp:
-    needs: update-engine-source
     if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'android'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
+      - name: Checkout Repo
+        uses: actions/checkout@v4
+
       - name: Setup Android SDK & NDK
         uses: android-actions/setup-android@v3
-        with:
-          packages: "ndk;26.3.11579264 cmake;3.22.1"
+
+      - name: Install NDK via sdkmanager
+        run: |
+          yes | sdkmanager "ndk;26.3.11579264" || true
+
       - name: Build Host CodeLion CLI & Transpile .cl
         run: |
           cmake -B build-host -DCMAKE_BUILD_TYPE=Release
@@ -457,17 +83,20 @@ jobs:
           cmake --install build-host --prefix dist-host
           mkdir -p build/Source
           ./dist-host/bin/codelion examples/main.cl build/Source
+
       - name: CMake Export (Android arm64-v8a)
         env:
           NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/26.3.11579264
         run: |
           cmake -B build-android-cpp \
-            -DCMAKE_TOOLCHAIN_FILE=$NDK_HOME/build/cmake/android.toolchain.cmake \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK_HOME/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM=android-24 \
             -DCMAKE_BUILD_TYPE=Release
           cmake --build build-android-cpp --config Release
-      - uses: actions/upload-artifact@v4
+
+      - name: Upload Android C++ CMake Export
+        uses: actions/upload-artifact@v4
         with:
           name: codelion-export-android-arm64
           path: |
@@ -476,15 +105,14 @@ jobs:
             runtime/CodeLion.hpp
             templates/AppDelegate.cpp
 
-  # 4. Universal Darkslate PWA (with Save API Key bar for Gemma Tutor)
+  # 3. Universal Darkslate PWA (with Save API Key bar)
   export-pwa:
-    needs: update-engine-source
     if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'pwa'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
+      - name: Checkout Repo
+        uses: actions/checkout@v4
+
       - name: Build CodeLion CLI & Transpile .cl
         run: |
           cmake -B build-engine -DCMAKE_BUILD_TYPE=Release
@@ -492,6 +120,7 @@ jobs:
           cmake --install build-engine --prefix dist
           mkdir -p build/Source dist-pwa
           ./dist/bin/codelion examples/main.cl build/Source
+
       - name: Package Universal Darkslate PWA
         run: |
           cat << 'EOF' > dist-pwa/manifest.json
@@ -522,4 +151,101 @@ jobs:
           <!DOCTYPE html>
           <html lang="en">
           <head>
-            <meta charset="
+            <meta charset="UTF-8" />
+            <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+            <meta name="theme-color" content="#0F172A" />
+            <link rel="manifest" href="./manifest.json" />
+            <title>CodeLion — ConsciseLang PWA</title>
+            <style>
+              * { box-sizing: border-box; margin: 0; padding: 0; }
+              body {
+                background: #0F172A;
+                color: #F8FAFC;
+                font-family: system-ui, -apple-system, sans-serif;
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                justify-content: center;
+                min-height: 100vh;
+                padding: 16px;
+              }
+              #canvas-wrap {
+                width: min(100vw - 32px, 1280px);
+                aspect-ratio: 16 / 9;
+                background: #1E293B;
+                border: 1px solid #334155;
+                border-radius: 8px;
+                overflow: hidden;
+              }
+              canvas { width: 100%; height: 100%; display: block; }
+              #key-bar {
+                margin-top: 12px;
+                display: flex;
+                gap: 8px;
+                flex-wrap: wrap;
+                justify-content: center;
+              }
+              #api-key-input {
+                background: #1E293B;
+                color: #F8FAFC;
+                border: 1px solid #334155;
+                padding: 6px 10px;
+                border-radius: 6px;
+                width: 250px;
+              }
+              #save-key-btn {
+                background: #38BDF8;
+                color: #0F172A;
+                border: none;
+                padding: 6px 14px;
+                border-radius: 6px;
+                font-weight: 600;
+                cursor: pointer;
+              }
+              .meta { margin-top: 10px; font-size: 0.8rem; color: #94A3B8; }
+            </style>
+          </head>
+          <body>
+            <div id="canvas-wrap">
+              <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
+            </div>
+            <div id="key-bar">
+              <input id="api-key-input" type="password" placeholder="Gemma AI Studio API key (saved locally)" />
+              <button id="save-key-btn">Save Key</button>
+            </div>
+            <div class="meta">Powered by CodeLion Engine &bull; ConsciseLang (.cl)</div>
+            <script>
+              if ("serviceWorker" in navigator) {
+                navigator.serviceWorker.register("./sw.js").catch(() => {});
+              }
+              const input = document.getElementById("api-key-input");
+              const btn = document.getElementById("save-key-btn");
+              const STORAGE_KEY = "codelion_gemma_key";
+              const saved = localStorage.getItem(STORAGE_KEY);
+              if (saved) { input.value = saved; btn.textContent = "Saved"; }
+              btn.addEventListener("click", () => {
+                const val = input.value.trim();
+                if (!val) return;
+                localStorage.setItem(STORAGE_KEY, val);
+                btn.textContent = "Saved";
+              });
+            </script>
+          </body>
+          </html>
+          EOF
+
+      - name: Upload Universal PWA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: codelion-pwa-all-platforms
+          path: dist-pwa/
+
+      - name: Upload Axmol-Ready Game Source Bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: codelion-game-bundle
+          path: |
+            build/Source/MainScene.hpp
+            build/Source/MainScene.cpp
+            runtime/CodeLion.hpp
+            templates/AppDelegate.cpp
