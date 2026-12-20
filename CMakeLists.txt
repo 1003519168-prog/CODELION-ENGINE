@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(CodeLion LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+add_executable(codelion compiler/expand_cl.cpp)
+install(TARGETS codelion RUNTIME DESTINATION bin)
