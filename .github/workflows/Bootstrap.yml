@@ -17,17 +17,17 @@ on:
           - desktop
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  # 1. Update compiler/expand_cl.cpp with built-in one-click export subcommands
-  update-compiler:
+  # 1. Generate & validate compiler/expand_cl.cpp, CMakeLists.txt, examples/main.cl
+  prepare-source:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v4
 
-      - name: Ensure Built-In Exporter in compiler/expand_cl.cpp
+      - name: Write Built-In Exporter Source
         run: |
           mkdir -p compiler examples
           cat <<'EOF' > compiler/expand_cl.cpp
@@ -58,89 +58,64 @@ jobs:
               fs::create_directories(pwa_dir);
 
               std::ofstream manifest(pwa_dir / "manifest.json");
-              manifest << R"({
-            "name": "CodeLion Game",
-            "short_name": "CodeLion",
-            "start_url": "./index.html",
-            "display": "standalone",
-            "background_color": "#0F172A",
-            "theme_color": "#0F172A",
-            "orientation": "any",
-            "icons": []
-          }
-          )";
+              manifest << "{\n"
+                       << "  \"name\": \"CodeLion Game\",\n"
+                       << "  \"short_name\": \"CodeLion\",\n"
+                       << "  \"start_url\": \"./index.html\",\n"
+                       << "  \"display\": \"standalone\",\n"
+                       << "  \"background_color\": \"#0F172A\",\n"
+                       << "  \"theme_color\": \"#0F172A\",\n"
+                       << "  \"orientation\": \"any\",\n"
+                       << "  \"icons\": []\n"
+                       << "}\n";
 
               std::ofstream sw(pwa_dir / "sw.js");
-              sw << R"(const CACHE = "codelion-pwa-v1";
-          const ASSETS = ["./", "./index.html", "./manifest.json"];
-          self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS))));
-          self.addEventListener("fetch", e => e.respondWith(caches.match(e.request).then(r => r || fetch(e.request))));
-          )";
+              sw << "const CACHE=\"codelion-pwa-v1\";"
+                 << "self.addEventListener(\"install\",e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll([\"./\",\"./index.html\",\"./manifest.json\"]))));"
+                 << "self.addEventListener(\"fetch\",e=>e.respondWith(caches.match(e.request).then(r=>r||fetch(e.request))));\n";
 
               std::ofstream html(pwa_dir / "index.html");
-              html << R"(<!DOCTYPE html>
-          <html lang="en">
-          <head>
-            <meta charset="UTF-8" />
-            <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-            <meta name="theme-color" content="#0F172A" />
-            <link rel="manifest" href="./manifest.json" />
-            <title>CodeLion — ConsciseLang PWA</title>
-            <style>
-              * { box-sizing: border-box; margin: 0; padding: 0; }
-              body { background: #0F172A; color: #F8FAFC; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; padding: 16px; }
-              #canvas-wrap { width: min(100vw - 32px, 1280px); aspect-ratio: 16 / 9; background: #1E293B; border: 1px solid #334155; border-radius: 8px; overflow: hidden; }
-              canvas { width: 100%; height: 100%; display: block; }
-              #key-bar { margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
-              #api-key-input { background: #1E293B; color: #F8FAFC; border: 1px solid #334155; padding: 6px 10px; border-radius: 6px; width: 250px; }
-              #save-key-btn { background: #38BDF8; color: #0F172A; border: none; padding: 6px 14px; border-radius: 6px; font-weight: 600; cursor: pointer; }
-              .meta { margin-top: 10px; font-size: 0.8rem; color: #94A3B8; }
-            </style>
-          </head>
-          <body>
-            <div id="canvas-wrap"><canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas></div>
-            <div id="key-bar">
-              <input id="api-key-input" type="password" placeholder="Gemma AI Studio API key (saved locally)" />
-              <button id="save-key-btn">Save Key</button>
-            </div>
-            <div class="meta">Powered by CodeLion Engine &bull; ConsciseLang (.cl)</div>
-            <script>
-              if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
-              const input = document.getElementById("api-key-input"), btn = document.getElementById("save-key-btn"), K = "codelion_gemma_key";
-              const s = localStorage.getItem(K); if (s) { input.value = s; btn.textContent = "Saved"; }
-              btn.addEventListener("click", () => { const v = input.value.trim(); if (!v) return; localStorage.setItem(K, v); btn.textContent = "Saved"; });
-            </script>
-          </body>
-          </html>
-          )";
+              html << "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n"
+                   << "<meta charset=\"UTF-8\" />\n"
+                   << "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n"
+                   << "<meta name=\"theme-color\" content=\"#0F172A\" />\n"
+                   << "<link rel=\"manifest\" href=\"./manifest.json\" />\n"
+                   << "<title>CodeLion — ConsciseLang PWA</title>\n"
+                   << "<style>*{box-sizing:border-box;margin:0;padding:0}body{background:#0F172A;color:#F8FAFC;font-family:system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;padding:16px}#canvas-wrap{width:min(100vw - 32px,1280px);aspect-ratio:16/9;background:#1E293B;border:1px solid #334155;border-radius:8px;overflow:hidden}canvas{width:100%;height:100%;display:block}#key-bar{margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;justify-content:center}#api-key-input{background:#1E293B;color:#F8FAFC;border:1px solid #334155;padding:6px 10px;border-radius:6px;width:250px}#save-key-btn{background:#38BDF8;color:#0F172A;border:none;padding:6px 14px;border-radius:6px;font-weight:600;cursor:pointer}.meta{margin-top:10px;font-size:.8rem;color:#94A3B8}</style>\n"
+                   << "</head>\n<body>\n"
+                   << "<div id=\"canvas-wrap\"><canvas id=\"canvas\" oncontextmenu=\"event.preventDefault()\" tabindex=\"-1\"></canvas></div>\n"
+                   << "<div id=\"key-bar\"><input id=\"api-key-input\" type=\"password\" placeholder=\"Gemma AI Studio API key (saved locally)\" /><button id=\"save-key-btn\">Save Key</button></div>\n"
+                   << "<div class=\"meta\">Powered by CodeLion Engine &bull; ConsciseLang (.cl)</div>\n"
+                   << "<script>if(\"serviceWorker\"in navigator)navigator.serviceWorker.register(\"./sw.js\").catch(()=>{});const i=document.getElementById(\"api-key-input\"),b=document.getElementById(\"save-key-btn\"),K=\"codelion_gemma_key\",s=localStorage.getItem(K);if(s){i.value=s;b.textContent=\"Saved\"}b.addEventListener(\"click\",()=>{const v=i.value.trim();if(!v)return;localStorage.setItem(K,v);b.textContent=\"Saved\"});</script>\n"
+                   << "</body>\n</html>\n";
           }
 
           static std::string apply_aliases(std::string line) {
               static const std::vector<std::pair<std::regex, std::string>> rules = {
-                  {std::regex(R"(\bdirlight\()"), "cl::dirlight(this, "},
-                  {std::regex(R"(\bpointlight\()"), "cl::pointlight(this, "},
-                  {std::regex(R"(\bentity\()"), "cl::entity(this, "},
-                  {std::regex(R"(\bsprite\()"), "cl::sprite(this, "},
-                  {std::regex(R"(\bcam\()"), "cl::cam(this, "},
-                  {std::regex(R"(\bbtn\()"), "cl::btn(this, "},
-                  {std::regex(R"(\blbl\()"), "cl::lbl(this, "},
-                  {std::regex(R"(\bmove\b)"), "cl::move"},
-                  {std::regex(R"(\brot\b)"), "cl::rot"},
-                  {std::regex(R"(\bscale\b)"), "cl::scale"},
-                  {std::regex(R"(\bcol\b)"), "cl::col"},
-                  {std::regex(R"(\bsound\b)"), "cl::sound"},
-                  {std::regex(R"(\bsave\b)"), "cl::save"},
-                  {std::regex(R"(\bload\b)"), "cl::load"},
-                  {std::regex(R"(\bprint\b)"), "cl::log"},
-                  {std::regex(R"(\bvec2\b)"), "ax::Vec2"},
-                  {std::regex(R"(\bvec3\b)"), "ax::Vec3"},
-                  {std::regex(R"(\bhide\(([^)]+)\))"), "$1->setVisible(false)"},
-                  {std::regex(R"(\bshow\(([^)]+)\))"), "$1->setVisible(true)"}
+                  {std::regex("\\bdirlight\\("), "cl::dirlight(this, "},
+                  {std::regex("\\bpointlight\\("), "cl::pointlight(this, "},
+                  {std::regex("\\bentity\\("), "cl::entity(this, "},
+                  {std::regex("\\bsprite\\("), "cl::sprite(this, "},
+                  {std::regex("\\bcam\\("), "cl::cam(this, "},
+                  {std::regex("\\bbtn\\("), "cl::btn(this, "},
+                  {std::regex("\\blbl\\("), "cl::lbl(this, "},
+                  {std::regex("\\bmove\\b"), "cl::move"},
+                  {std::regex("\\brot\\b"), "cl::rot"},
+                  {std::regex("\\bscale\\b"), "cl::scale"},
+                  {std::regex("\\bcol\\b"), "cl::col"},
+                  {std::regex("\\bsound\\b"), "cl::sound"},
+                  {std::regex("\\bsave\\b"), "cl::save"},
+                  {std::regex("\\bload\\b"), "cl::load"},
+                  {std::regex("\\bprint\\b"), "cl::log"},
+                  {std::regex("\\bvec2\\b"), "ax::Vec2"},
+                  {std::regex("\\bvec3\\b"), "ax::Vec3"},
+                  {std::regex("\\bhide\\(([^)]+)\\)"), "$1->setVisible(false)"},
+                  {std::regex("\\bshow\\(([^)]+)\\)"), "$1->setVisible(true)"}
               };
               for (const auto& [pat, repl] : rules) {
                   line = std::regex_replace(line, pat, repl);
               }
-              static const std::regex held_re(R"(\bheld\(\"([a-zA-Z])\"\))");
+              static const std::regex held_re("\\bheld\\(\"([a-zA-Z])\"\\)");
               std::smatch m;
               while (std::regex_search(line, m, held_re)) {
                   char key = static_cast<char>(std::toupper(m[1].str()[0]));
@@ -161,13 +136,12 @@ jobs:
               std::vector<std::string> members, init_lines, update_lines;
               bool in_update = false, in_click = false;
               std::string raw;
-              static const std::regex click_re(R"(^on_click\((\w+)\):$)");
-              static const std::regex assign_re(R"(^(\w+)\s*=\s*(.+)$)");
+              static const std::regex click_re("^on_click\\((\\w+)\\):$");
+              static const std::regex assign_re("^(\\w+)\\s*=\\s*(.+)$");
 
               while (std::getline(in, raw)) {
                   std::string stripped = trim(raw);
                   if (stripped.empty() || stripped[0] == '#') continue;
-
                   if (stripped == "on_update:") {
                       if (in_click) { init_lines.push_back("    });"); in_click = false; }
                       in_update = true;
@@ -196,12 +170,12 @@ jobs:
               if (in_click) init_lines.push_back("    });");
 
               std::ofstream hpp(out_dir / "MainScene.hpp");
-              hpp << "// Auto-generated by CodeLion Engine\n#pragma once\n#include \"CodeLion.hpp\"\n\nclass MainScene : public ax::Scene {\npublic:\n    CREATE_FUNC(MainScene);\n    bool init() override;\n    void update(float dt) override;\nprivate:\n";
+              hpp << "#pragma once\n#include \"CodeLion.hpp\"\n\nclass MainScene : public ax::Scene {\npublic:\n    CREATE_FUNC(MainScene);\n    bool init() override;\n    void update(float dt) override;\nprivate:\n";
               for (const auto& m : members) hpp << m << "\n";
               hpp << "};\n";
 
               std::ofstream cpp(out_dir / "MainScene.cpp");
-              cpp << "// Auto-generated by CodeLion Engine\n#include \"MainScene.hpp\"\n\nbool MainScene::init() {\n    if (!Scene::init()) return false;\n    cl::applyDarkslateBg(this);\n    cl::Input::init(this);\n";
+              cpp << "#include \"MainScene.hpp\"\n\nbool MainScene::init() {\n    if (!Scene::init()) return false;\n    cl::applyDarkslateBg(this);\n    cl::Input::init(this);\n";
               for (const auto& l : init_lines) cpp << l << "\n";
               cpp << "    scheduleUpdate();\n    return true;\n}\n\nvoid MainScene::update(float dt) {\n";
               for (const auto& l : update_lines) cpp << l << "\n";
@@ -215,9 +189,8 @@ jobs:
               if (transpile_cl(input_cl, out_dir / "Source") != 0) return 1;
 
               if (target == "pwa") {
-                  fs::path pwa_dir = out_dir / "pwa";
-                  write_pwa_shell(pwa_dir);
-                  std::cout << "[CodeLion] PWA ready at: " << pwa_dir << "\n";
+                  write_pwa_shell(out_dir / "pwa");
+                  std::cout << "[CodeLion] PWA ready at: " << (out_dir / "pwa") << "\n";
                   return 0;
               }
               if (target == "android") {
@@ -225,7 +198,7 @@ jobs:
                   if (!ndk) ndk = std::getenv("ANDROID_NDK_LATEST_HOME");
                   if (!ndk) ndk = std::getenv("ANDROID_NDK_ROOT");
                   if (!ndk) {
-                      std::cerr << "[CodeLion] Error: Set ANDROID_NDK_HOME to your Android NDK path.\n";
+                      std::cerr << "[CodeLion] Error: Set ANDROID_NDK_HOME.\n";
                       return 1;
                   }
                   std::string build_dir = (out_dir / "build-android").string();
@@ -238,7 +211,7 @@ jobs:
                   std::string build_dir = (out_dir / "build-desktop").string();
                   return run_cmd("cmake -B \"" + build_dir + "\" -DCMAKE_BUILD_TYPE=Release && cmake --build \"" + build_dir + "\"");
               }
-              std::cerr << "[CodeLion] Unknown target: " << target << " (use: pwa | android | desktop)\n";
+              std::cerr << "[CodeLion] Unknown target: " << target << "\n";
               return 1;
           }
 
@@ -250,35 +223,33 @@ jobs:
                   return export_project(target, input_cl, out_dir);
               }
               if (argc < 3) {
-                  std::cerr << "Usage:\n  codelion <input.cl> <output_dir>\n  codelion export <pwa|android|desktop> [input.cl] [output_dir]\n";
+                  std::cerr << "Usage: codelion export <pwa|android|desktop> [input.cl] [output_dir]\n";
                   return 1;
               }
               return transpile_cl(argv[1], argv[2]);
           }
           EOF
 
-          if [ ! -f "CMakeLists.txt" ]; then
-            printf 'cmake_minimum_required(VERSION 3.20)\nproject(CodeLion LANGUAGES CXX)\nset(CMAKE_CXX_STANDARD 20)\nset(CMAKE_CXX_STANDARD_REQUIRED ON)\nadd_executable(codelion compiler/expand_cl.cpp)\ninstall(TARGETS codelion RUNTIME DESTINATION bin)\n' > CMakeLists.txt
-          fi
+          printf 'cmake_minimum_required(VERSION 3.20)\nproject(CodeLion LANGUAGES CXX)\nset(CMAKE_CXX_STANDARD 20)\nset(CMAKE_CXX_STANDARD_REQUIRED ON)\nadd_executable(codelion compiler/expand_cl.cpp)\ninstall(TARGETS codelion RUNTIME DESTINATION bin)\n' > CMakeLists.txt
           if [ ! -f "examples/main.cl" ]; then
             printf 'player = entity("cube", color.slate, vec3(0, 1, 0))\n' > examples/main.cl
           fi
 
-      - name: Commit & Push Updated Compiler
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add compiler/expand_cl.cpp CMakeLists.txt examples/main.cl
-          if ! git diff --cached --quiet; then
-            git commit -m "feat: add built-in one-click export subcommands to codelion CLI"
-            git push
-          else
-            echo "Compiler already up to date."
-          fi
+      - name: Sanity-Check C++ Syntax
+        run: g++ -std=c++20 -fsyntax-only compiler/expand_cl.cpp
+
+      - name: Upload Prepared Source
+        uses: actions/upload-artifact@v4
+        with:
+          name: codelion-source
+          path: |
+            compiler/expand_cl.cpp
+            CMakeLists.txt
+            examples/main.cl
 
   # 2. Build Native CodeLion Binaries (Linux, Windows, macOS)
   build-cli:
-    needs: update-compiler
+    needs: prepare-source
     if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'desktop'
     strategy:
       matrix:
@@ -292,9 +263,9 @@ jobs:
             target: macos
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          ref: main
+          name: codelion-source
       - name: Build CodeLion CLI
         run: |
           cmake -B build-engine -DCMAKE_BUILD_TYPE=Release
@@ -307,12 +278,12 @@ jobs:
 
   # 3. Auto-Run Built-In One-Click Exports (PWA + Android)
   run-builtin-exports:
-    needs: update-compiler
+    needs: prepare-source
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          ref: main
+          name: codelion-source
       - name: Build Host CodeLion Binary
         run: |
           cmake -B build-engine -DCMAKE_BUILD_TYPE=Release
