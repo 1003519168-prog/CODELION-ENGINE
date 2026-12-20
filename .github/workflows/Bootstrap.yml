@@ -10,6 +10,10 @@ permissions:
   pages: write
   id-token: write
 
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
 jobs:
   prepare-source:
     runs-on: ubuntu-latest
@@ -487,6 +491,9 @@ jobs:
   build-pwa-bundle:
     needs: [build-cli, build-wasm, export-android-cpp]
     runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Prepare PWA Directories
         run: mkdir -p dist-pwa/downloads
@@ -548,7 +555,7 @@ jobs:
           make_png('dist-pwa/icon-512.png', 512, (56, 189, 248))
           PY
 
-      - name: Generate Darkslate PWA (True Android PWA + Live Status Agent + Full App/Game .cl)
+      - name: Generate Darkslate PWA (True Android PWA v12 + Live Status Agent + Full App/Game .cl)
         run: |
           mkdir -p dist-pwa
           touch dist-pwa/.nojekyll
@@ -580,8 +587,9 @@ jobs:
           EOF
 
           cat <<'EOF' > dist-pwa/sw.js
-          const CACHE = "codelion-pwa-v11";
-          const ASSETS = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
+          const CACHE = "codelion-pwa-v12";
+          const ASSETS = ["./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
+
           self.addEventListener("install", e => {
             e.waitUntil(
               caches.open(CACHE).then(c =>
@@ -590,12 +598,20 @@ jobs:
             );
             self.skipWaiting();
           });
+
           self.addEventListener("activate", e => {
-            e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))));
-            self.clients.claim();
+            e.waitUntil(
+              caches.keys()
+                .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+                .then(() => self.clients.claim())
+            );
           });
+
           self.addEventListener("fetch", e => {
-            e.respondWith(caches.match(e.request).then(r => r || fetch(e.request)));
+            if (e.request.method !== "GET") return;
+            e.respondWith(
+              caches.match(e.request).then(cached => cached || fetch(e.request))
+            );
           });
           EOF
 
@@ -697,7 +713,15 @@ jobs:
               });
 
               var Module = { canvas: document.getElementById("canvas") };
-              if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
+              if ("serviceWorker" in navigator) {
+                navigator.serviceWorker.register("./sw.js", { scope: "./" })
+                  .then(reg => {
+                    console.log("SW registered:", reg.scope);
+                  })
+                  .catch(err => {
+                    alert("SW error: " + err.message);
+                  });
+              }
 
               let deferredPrompt = null;
               const installBtn = document.getElementById("install-btn");
