@@ -1,4 +1,4 @@
-name: CodeLion Engine — Full Build & Export
+name: CodeLion Engine — Build & Export
 
 on:
   push:
@@ -35,18 +35,11 @@ jobs:
       - name: Checkout Repo
         uses: actions/checkout@v4
 
-      - name: Ensure CMakeLists.txt Exists
+      - name: Ensure CMakeLists.txt
         shell: bash
         run: |
           if [ ! -f "CMakeLists.txt" ]; then
-            cat << 'EOF' > CMakeLists.txt
-          cmake_minimum_required(VERSION 3.20)
-          project(CodeLion LANGUAGES CXX)
-          set(CMAKE_CXX_STANDARD 20)
-          set(CMAKE_CXX_STANDARD_REQUIRED ON)
-          add_executable(codelion compiler/expand_cl.cpp)
-          install(TARGETS codelion RUNTIME DESTINATION bin)
-          EOF
+            printf 'cmake_minimum_required(VERSION 3.20)\nproject(CodeLion LANGUAGES CXX)\nset(CMAKE_CXX_STANDARD 20)\nset(CMAKE_CXX_STANDARD_REQUIRED ON)\nadd_executable(codelion compiler/expand_cl.cpp)\ninstall(TARGETS codelion RUNTIME DESTINATION bin)\n' > CMakeLists.txt
           fi
 
       - name: Configure & Build CodeLion CLI
@@ -61,7 +54,7 @@ jobs:
           name: codelion-cli-${{ matrix.target }}
           path: dist/bin/*
 
-  # 2. Android C++ CMake Export (SDK + NDK)
+  # 2. Android C++ CMake Export (uses pre-installed NDK on ubuntu-latest)
   export-android-cpp:
     if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'android'
     runs-on: ubuntu-latest
@@ -69,43 +62,43 @@ jobs:
       - name: Checkout Repo
         uses: actions/checkout@v4
 
-      - name: Setup Android SDK & NDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install NDK via sdkmanager
+      - name: Ensure CMakeLists.txt & examples/main.cl
         run: |
-          yes | sdkmanager "ndk;26.3.11579264" || true
+          mkdir -p examples build/Source
+          if [ ! -f "CMakeLists.txt" ]; then
+            printf 'cmake_minimum_required(VERSION 3.20)\nproject(CodeLion LANGUAGES CXX)\nset(CMAKE_CXX_STANDARD 20)\nset(CMAKE_CXX_STANDARD_REQUIRED ON)\nadd_executable(codelion compiler/expand_cl.cpp)\ninstall(TARGETS codelion RUNTIME DESTINATION bin)\n' > CMakeLists.txt
+          fi
+          if [ ! -f "examples/main.cl" ]; then
+            printf 'player = entity("cube", color.slate, vec3(0, 1, 0))\n' > examples/main.cl
+          fi
 
-      - name: Build Host CodeLion CLI & Transpile .cl
+      - name: Build Host CLI & Transpile .cl
         run: |
           cmake -B build-host -DCMAKE_BUILD_TYPE=Release
           cmake --build build-host --config Release
           cmake --install build-host --prefix dist-host
-          mkdir -p build/Source
           ./dist-host/bin/codelion examples/main.cl build/Source
 
-      - name: CMake Export (Android arm64-v8a)
-        env:
-          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/26.3.11579264
+      - name: CMake Cross-Compile (Android arm64-v8a)
         run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}"
+          echo "Using NDK at: $NDK"
           cmake -B build-android-cpp \
-            -DCMAKE_TOOLCHAIN_FILE="$NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM=android-24 \
             -DCMAKE_BUILD_TYPE=Release
           cmake --build build-android-cpp --config Release
 
-      - name: Upload Android C++ CMake Export
+      - name: Upload Android Export
         uses: actions/upload-artifact@v4
         with:
           name: codelion-export-android-arm64
           path: |
             build-android-cpp/
             build/Source/
-            runtime/CodeLion.hpp
-            templates/AppDelegate.cpp
 
-  # 3. Universal Darkslate PWA (with Save API Key bar)
+  # 3. Universal Darkslate PWA Export (with Save API Key bar)
   export-pwa:
     if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'pwa'
     runs-on: ubuntu-latest
@@ -113,41 +106,28 @@ jobs:
       - name: Checkout Repo
         uses: actions/checkout@v4
 
-      - name: Build CodeLion CLI & Transpile .cl
+      - name: Ensure CMakeLists.txt & examples/main.cl
+        run: |
+          mkdir -p examples build/Source dist-pwa
+          if [ ! -f "CMakeLists.txt" ]; then
+            printf 'cmake_minimum_required(VERSION 3.20)\nproject(CodeLion LANGUAGES CXX)\nset(CMAKE_CXX_STANDARD 20)\nset(CMAKE_CXX_STANDARD_REQUIRED ON)\nadd_executable(codelion compiler/expand_cl.cpp)\ninstall(TARGETS codelion RUNTIME DESTINATION bin)\n' > CMakeLists.txt
+          fi
+          if [ ! -f "examples/main.cl" ]; then
+            printf 'player = entity("cube", color.slate, vec3(0, 1, 0))\n' > examples/main.cl
+          fi
+
+      - name: Build CLI & Transpile .cl
         run: |
           cmake -B build-engine -DCMAKE_BUILD_TYPE=Release
           cmake --build build-engine --config Release
           cmake --install build-engine --prefix dist
-          mkdir -p build/Source dist-pwa
           ./dist/bin/codelion examples/main.cl build/Source
 
-      - name: Package Universal Darkslate PWA
+      - name: Generate Darkslate PWA Files
         run: |
-          cat << 'EOF' > dist-pwa/manifest.json
-          {
-            "name": "CodeLion Game",
-            "short_name": "CodeLion",
-            "start_url": "./index.html",
-            "display": "standalone",
-            "background_color": "#0F172A",
-            "theme_color": "#0F172A",
-            "orientation": "any",
-            "icons": []
-          }
-          EOF
-
-          cat << 'EOF' > dist-pwa/sw.js
-          const CACHE = "codelion-pwa-v1";
-          const ASSETS = ["./", "./index.html", "./manifest.json"];
-          self.addEventListener("install", (e) => {
-            e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)));
-          });
-          self.addEventListener("fetch", (e) => {
-            e.respondWith(caches.match(e.request).then((res) => res || fetch(e.request)));
-          });
-          EOF
-
-          cat << 'EOF' > dist-pwa/index.html
+          printf '{\n  "name": "CodeLion Game",\n  "short_name": "CodeLion",\n  "start_url": "./index.html",\n  "display": "standalone",\n  "background_color": "#0F172A",\n  "theme_color": "#0F172A",\n  "orientation": "any",\n  "icons": []\n}\n' > dist-pwa/manifest.json
+          printf 'const CACHE="codelion-pwa-v1";self.addEventListener("install",e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(["./","./index.html","./manifest.json"]))));self.addEventListener("fetch",e=>e.respondWith(caches.match(e.request).then(r=>r||fetch(e.request))));\n' > dist-pwa/sw.js
+          cat <<'EOF' > dist-pwa/index.html
           <!DOCTYPE html>
           <html lang="en">
           <head>
@@ -158,77 +138,27 @@ jobs:
             <title>CodeLion — ConsciseLang PWA</title>
             <style>
               * { box-sizing: border-box; margin: 0; padding: 0; }
-              body {
-                background: #0F172A;
-                color: #F8FAFC;
-                font-family: system-ui, -apple-system, sans-serif;
-                display: flex;
-                flex-direction: column;
-                align-items: center;
-                justify-content: center;
-                min-height: 100vh;
-                padding: 16px;
-              }
-              #canvas-wrap {
-                width: min(100vw - 32px, 1280px);
-                aspect-ratio: 16 / 9;
-                background: #1E293B;
-                border: 1px solid #334155;
-                border-radius: 8px;
-                overflow: hidden;
-              }
+              body { background: #0F172A; color: #F8FAFC; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; padding: 16px; }
+              #canvas-wrap { width: min(100vw - 32px, 1280px); aspect-ratio: 16 / 9; background: #1E293B; border: 1px solid #334155; border-radius: 8px; overflow: hidden; }
               canvas { width: 100%; height: 100%; display: block; }
-              #key-bar {
-                margin-top: 12px;
-                display: flex;
-                gap: 8px;
-                flex-wrap: wrap;
-                justify-content: center;
-              }
-              #api-key-input {
-                background: #1E293B;
-                color: #F8FAFC;
-                border: 1px solid #334155;
-                padding: 6px 10px;
-                border-radius: 6px;
-                width: 250px;
-              }
-              #save-key-btn {
-                background: #38BDF8;
-                color: #0F172A;
-                border: none;
-                padding: 6px 14px;
-                border-radius: 6px;
-                font-weight: 600;
-                cursor: pointer;
-              }
+              #key-bar { margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+              #api-key-input { background: #1E293B; color: #F8FAFC; border: 1px solid #334155; padding: 6px 10px; border-radius: 6px; width: 250px; }
+              #save-key-btn { background: #38BDF8; color: #0F172A; border: none; padding: 6px 14px; border-radius: 6px; font-weight: 600; cursor: pointer; }
               .meta { margin-top: 10px; font-size: 0.8rem; color: #94A3B8; }
             </style>
           </head>
           <body>
-            <div id="canvas-wrap">
-              <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
-            </div>
+            <div id="canvas-wrap"><canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas></div>
             <div id="key-bar">
               <input id="api-key-input" type="password" placeholder="Gemma AI Studio API key (saved locally)" />
               <button id="save-key-btn">Save Key</button>
             </div>
             <div class="meta">Powered by CodeLion Engine &bull; ConsciseLang (.cl)</div>
             <script>
-              if ("serviceWorker" in navigator) {
-                navigator.serviceWorker.register("./sw.js").catch(() => {});
-              }
-              const input = document.getElementById("api-key-input");
-              const btn = document.getElementById("save-key-btn");
-              const STORAGE_KEY = "codelion_gemma_key";
-              const saved = localStorage.getItem(STORAGE_KEY);
-              if (saved) { input.value = saved; btn.textContent = "Saved"; }
-              btn.addEventListener("click", () => {
-                const val = input.value.trim();
-                if (!val) return;
-                localStorage.setItem(STORAGE_KEY, val);
-                btn.textContent = "Saved";
-              });
+              if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
+              const input = document.getElementById("api-key-input"), btn = document.getElementById("save-key-btn"), K = "codelion_gemma_key";
+              const s = localStorage.getItem(K); if (s) { input.value = s; btn.textContent = "Saved"; }
+              btn.addEventListener("click", () => { const v = input.value.trim(); if (!v) return; localStorage.setItem(K, v); btn.textContent = "Saved"; });
             </script>
           </body>
           </html>
@@ -240,12 +170,9 @@ jobs:
           name: codelion-pwa-all-platforms
           path: dist-pwa/
 
-      - name: Upload Axmol-Ready Game Source Bundle
+      - name: Upload Game Source Bundle
         uses: actions/upload-artifact@v4
         with:
           name: codelion-game-bundle
-          path: |
-            build/Source/MainScene.hpp
-            build/Source/MainScene.cpp
-            runtime/CodeLion.hpp
-            templates/AppDelegate.cpp
+          path: build/Source/
+          if-no-files-found: warn
