@@ -25,7 +25,7 @@ jobs:
           # CodeLion Engine — Agent Instructions
 
           ## Project Overview
-          CodeLion is a browser-first PWA game engine using **ConsciseLang (`.cl`)**, a concise lang-alias DSL that transpiles to C++20 / Axmol.
+          CodeLion is a browser-first PWA game & app engine using **ConsciseLang (`.cl`)**, a concise lang-alias DSL that transpiles to C++20 / Axmol.
 
           ## Key Files
           - `compiler/expand_cl.cpp`: C++20 transpiler & exporter (`pwa`, `android`, `desktop`).
@@ -38,16 +38,20 @@ jobs:
           - **Transforms**: `move(obj, vec3)`, `pos(obj, vec3)`, `rot(obj, vec3)`, `scale(obj, vec3)`, `lookat(obj, target)`, `hide(obj)`, `show(obj)`
           - **Physics**: `body(obj, "dynamic")`, `force(obj, vec3)`, `vel(obj, vec3)`, `hit(a, b)`, `ray(origin, dir, dist)`
           - **Input**: `held("w")`, `pressed("space")`, `mouse_pos()`, `touch()`
-          - **UI**: `btn("Play", pos)`, `lbl("Score: 0", pos)`, `text(label, "Hi")`, `bar(val, max, pos)`
-          - **Audio & Storage**: `sound("jump.wav")`, `music("theme.mp3")`, `save("score", val)`, `load("score")`
+          - **UI & Widgets**: `btn("Play", pos)`, `lbl("Score: 0", pos)`, `text(label, "Hi")`, `bar(val, max, pos)`, `textarea("Type...", pos, size)`, `input_box("Find...", pos)`, `get_text(w)`, `set_text(w, str)`, `toast(msg)`, `confirm(msg)`
+          - **File I/O & Dialogs**: `read_file(path)`, `write_file(path, text)`, `append_file(path, text)`, `file_exists(path)`, `delete_file(path)`, `list_files(dir)`, `open_dialog("*.txt")`, `save_dialog("*.txt")`, `make_dir(path)`, `file_size(path)`, `ext(path)`, `basename(path)`
+          - **Clipboard**: `copy_clip(str)`, `paste_clip()`
+          - **Strings & Text**: `len(x)`, `word_count(s)`, `line_count(s)`, `char_count(s)`, `replace_all(s, a, b)`, `contains(s, sub)`, `find_text(s, sub)`, `split(s, delim)`, `join(arr, delim)`, `trim(s)`, `upper(s)`, `lower(s)`, `substr(s, start, count)`, `starts_with(s, p)`, `ends_with(s, suf)`, `to_str(x)`, `to_int(s)`, `to_float(s)`
+          - **Collections**: `list()`, `push(arr, v)`, `pop(arr)`, `map()`, `has_key(m, k)`, `keys(m)`, `sort(arr)`, `reverse(arr)`, `clear(c)`
+          - **Audio, Storage & System**: `sound("jump.wav")`, `music("theme.mp3")`, `save("k", val)`, `load("k")`, `now()`, `date_str()`, `time_str()`, `os_name()`
           - **Math & Types**: `vec2(x, y)`, `vec3(x, y, z)`, `color.slate`, `color.sky`, `color.red`, `color.green`, `color.white`, `rand(a, b)`, `clamp(x, a, b)`, `lerp(a, b, t)`, `dist(a, b)`, `print(x)`
           - **Events & Flow**: `on_update:`, `on_click(btn):`, `on_hit(a, b):`, `every(1.5):`, `if cond:`, `elif cond:`, `else:`, `for i in 0..10:`, `end`
 
           ## Interactive Agent Rules (In-PWA & Repo)
           1. Always read the user's current `.cl` buffer before answering or editing.
-          2. When asked to write, fix, or modify game code, output the complete updated `.cl` script inside a single fenced ` ```cl ... ``` ` block so the PWA can apply it directly to the editor.
+          2. When asked to write, fix, or modify `.cl` code, output the complete updated script inside a single fenced ` ```cl ... ``` ` block so the PWA can apply it directly to the editor.
           3. Keep explanations concise and beginner-friendly.
-          4. Preserve existing working entities and events unless asked to replace them.
+          4. Preserve existing working entities, widgets, and events unless asked to replace them.
           5. Maintain strict 2-space YAML indentation inside `.github/workflows/Bootstrap.yml` and bump `CACHE` in `sw.js` whenever UI changes are made.
           EOF
 
@@ -93,6 +97,7 @@ jobs:
 
           static std::string apply_aliases(std::string line) {
               static const std::vector<std::pair<std::regex, std::string>> rules = {
+                  // Scene & Objects
                   {std::regex("\\bdirlight\\("),      "cl::dirlight(this, "},
                   {std::regex("\\bpointlight\\("),    "cl::pointlight(this, "},
                   {std::regex("\\bentity\\("),        "cl::entity(this, "},
@@ -101,6 +106,7 @@ jobs:
                   {std::regex("\\bskybox\\("),        "cl::skybox(this, "},
                   {std::regex("\\bgroup\\("),         "cl::group(this, "},
                   {std::regex("\\bdestroy\\("),       "cl::destroy("},
+                  // Transforms
                   {std::regex("\\bmove\\("),          "cl::move("},
                   {std::regex("\\bpos\\("),           "cl::setPos("},
                   {std::regex("\\brot\\("),           "cl::rot("},
@@ -108,19 +114,78 @@ jobs:
                   {std::regex("\\blookat\\("),        "cl::lookAt("},
                   {std::regex("\\bhide\\(([^)]+)\\)"), "$1->setVisible(false)"},
                   {std::regex("\\bshow\\(([^)]+)\\)"), "$1->setVisible(true)"},
+                  // Physics
                   {std::regex("\\bbody\\("),          "cl::body("},
                   {std::regex("\\bforce\\("),         "cl::force("},
                   {std::regex("\\bvel\\("),           "cl::vel("},
                   {std::regex("\\bhit\\("),           "cl::hit("},
                   {std::regex("\\bray\\("),           "cl::ray(this, "},
+                  // UI & Widgets
                   {std::regex("\\bbtn\\("),           "cl::btn(this, "},
                   {std::regex("\\blbl\\("),           "cl::lbl(this, "},
                   {std::regex("\\btext\\("),          "cl::setText("},
                   {std::regex("\\bbar\\("),           "cl::bar(this, "},
+                  {std::regex("\\btextarea\\("),      "cl::textarea(this, "},
+                  {std::regex("\\binput_box\\("),     "cl::inputBox(this, "},
+                  {std::regex("\\bget_text\\("),      "cl::getText("},
+                  {std::regex("\\bset_text\\("),      "cl::setText("},
+                  {std::regex("\\btoast\\("),         "cl::toast(this, "},
+                  {std::regex("\\bconfirm\\("),       "cl::confirm(this, "},
+                  // File I/O & Dialogs
+                  {std::regex("\\bread_file\\("),     "cl::readFile("},
+                  {std::regex("\\bwrite_file\\("),    "cl::writeFile("},
+                  {std::regex("\\bappend_file\\("),   "cl::appendFile("},
+                  {std::regex("\\bfile_exists\\("),   "cl::fileExists("},
+                  {std::regex("\\bdelete_file\\("),   "cl::deleteFile("},
+                  {std::regex("\\blist_files\\("),    "cl::listFiles("},
+                  {std::regex("\\bopen_dialog\\("),   "cl::openFileDialog("},
+                  {std::regex("\\bsave_dialog\\("),   "cl::saveFileDialog("},
+                  {std::regex("\\bmake_dir\\("),      "cl::makeDir("},
+                  {std::regex("\\bfile_size\\("),     "cl::fileSize("},
+                  {std::regex("\\bext\\("),           "cl::fileExt("},
+                  {std::regex("\\bbasename\\("),      "cl::baseName("},
+                  // Clipboard
+                  {std::regex("\\bcopy_clip\\("),     "cl::copyToClipboard("},
+                  {std::regex("\\bpaste_clip\\(\\)"), "cl::pasteFromClipboard()"},
+                  // Strings & Text Helpers
+                  {std::regex("\\blen\\("),           "cl::len("},
+                  {std::regex("\\bword_count\\("),    "cl::wordCount("},
+                  {std::regex("\\bline_count\\("),    "cl::lineCount("},
+                  {std::regex("\\bchar_count\\("),    "cl::charCount("},
+                  {std::regex("\\breplace_all\\("),   "cl::replaceAll("},
+                  {std::regex("\\bcontains\\("),      "cl::contains("},
+                  {std::regex("\\bfind_text\\("),     "cl::findText("},
+                  {std::regex("\\bsplit\\("),         "cl::split("},
+                  {std::regex("\\bjoin\\("),          "cl::join("},
+                  {std::regex("\\btrim\\("),          "cl::trimStr("},
+                  {std::regex("\\bupper\\("),         "cl::upper("},
+                  {std::regex("\\blower\\("),         "cl::lower("},
+                  {std::regex("\\bsubstr\\("),        "cl::substr("},
+                  {std::regex("\\bstarts_with\\("),   "cl::startsWith("},
+                  {std::regex("\\bends_with\\("),     "cl::endsWith("},
+                  {std::regex("\\bto_str\\("),        "std::to_string("},
+                  {std::regex("\\bto_int\\("),        "std::stoi("},
+                  {std::regex("\\bto_float\\("),      "std::stof("},
+                  // Collections
+                  {std::regex("\\blist\\(\\)"),       "cl::List{}"},
+                  {std::regex("\\bpush\\("),          "cl::push("},
+                  {std::regex("\\bpop\\("),           "cl::pop("},
+                  {std::regex("\\bmap\\(\\)"),        "cl::Map{}"},
+                  {std::regex("\\bhas_key\\("),       "cl::hasKey("},
+                  {std::regex("\\bkeys\\("),          "cl::keys("},
+                  {std::regex("\\bsort\\("),          "cl::sort("},
+                  {std::regex("\\breverse\\("),       "cl::reverse("},
+                  {std::regex("\\bclear\\("),         "cl::clear("},
+                  // Audio, Storage & System
                   {std::regex("\\bsound\\("),         "cl::sound("},
                   {std::regex("\\bmusic\\("),         "cl::music("},
                   {std::regex("\\bsave\\("),          "cl::save("},
                   {std::regex("\\bload\\("),          "cl::load("},
+                  {std::regex("\\bnow\\(\\)"),        "cl::now()"},
+                  {std::regex("\\bdate_str\\(\\)"),   "cl::dateStr()"},
+                  {std::regex("\\btime_str\\(\\)"),   "cl::timeStr()"},
+                  {std::regex("\\bos_name\\(\\)"),    "cl::osName()"},
+                  // Math & Types
                   {std::regex("\\bprint\\("),         "cl::log("},
                   {std::regex("\\bvec2\\b"),          "ax::Vec2"},
                   {std::regex("\\bvec3\\b"),          "ax::Vec3"},
@@ -215,7 +280,7 @@ jobs:
                   if (!in_update && !in_click && std::regex_match(stripped, am, assign_re)) {
                       std::string var_name = am[1].str();
                       std::string rhs = apply_aliases(am[2].str());
-                      members.push_back("    decltype(" + rhs + ") " + var_name + " = nullptr;");
+                      members.push_back("    decltype(" + rhs + ") " + var_name + " = {};");
                       init_lines.push_back("    " + var_name + " = " + rhs + ";");
                       continue;
                   }
@@ -463,7 +528,7 @@ jobs:
           rm -rf codelion-cli-linux codelion-cli-windows codelion-cli-macos android
           ls -lh
 
-      - name: Generate Darkslate PWA (Interactive Read/Write Agent + 503 Retry + Full .cl Editor)
+      - name: Generate Darkslate PWA (Interactive Read/Write Agent + 503 Retry + Full App/Game .cl)
         run: |
           mkdir -p dist-pwa
           touch dist-pwa/.nojekyll
@@ -492,7 +557,7 @@ jobs:
           EOF
 
           cat <<'EOF' > dist-pwa/sw.js
-          const CACHE = "codelion-pwa-v8";
+          const CACHE = "codelion-pwa-v9";
           const ASSETS = ["./", "./index.html", "./manifest.json", "./icon.svg", "./AGENTS.md"];
           self.addEventListener("install", e => {
             e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)));
@@ -564,6 +629,7 @@ jobs:
           end</textarea>
                 <div class="bar" style="justify-content: flex-end; width: 100%;">
                   <button id="save-cl-btn">Save .cl</button>
+                  <button id="download-cl-btn">Download .cl</button>
                   <button id="export-pwa-btn">Export PWA (.html)</button>
                   <button id="send-cl-btn">Review My Code</button>
                 </div>
@@ -585,9 +651,9 @@ jobs:
             </div>
 
             <div id="tutor-box">
-              <div id="tutor-log"><div class="meta">CodeLion Interactive Agent ready (gemma-4-26b-a4b-it w/ 503 retry). It reads your .cl editor on every prompt and can write code directly back into it.</div></div>
+              <div id="tutor-log"><div class="meta">CodeLion Interactive Agent ready (gemma-4-26b-a4b-it w/ 503 retry). Now supports Files, Strings, Collections, Clipboard &amp; Multi-line UI.</div></div>
               <div class="bar" style="width:100%">
-                <input id="tutor-prompt" type="text" placeholder="Ask agent to teach, fix, or write .cl code..." />
+                <input id="tutor-prompt" type="text" placeholder="Ask agent to teach, fix, or build an app/game in .cl..." />
                 <button id="tutor-send-btn">Send</button>
               </div>
             </div>
@@ -628,10 +694,18 @@ jobs:
               document.getElementById("save-cl-btn").addEventListener("click", () => {
                 localStorage.setItem(CL_KEY, editor.value);
               });
+              document.getElementById("download-cl-btn").addEventListener("click", () => {
+                const blob = new Blob([editor.value], { type: "text/plain" });
+                const a = document.createElement("a");
+                a.href = URL.createObjectURL(blob);
+                a.download = "main.cl";
+                a.click();
+                URL.revokeObjectURL(a.href);
+              });
 
               document.getElementById("export-pwa-btn").addEventListener("click", () => {
                 const code = editor.value.replace(/</g, "&lt;");
-                const html = "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'/><meta name='viewport' content='width=device-width,initial-scale=1.0'/><meta name='theme-color' content='#0F172A'/><title>CodeLion Game</title><style>body{margin:0;background:#0F172A;color:#F8FAFC;font-family:system-ui,sans-serif;padding:16px}pre{background:#1E293B;border:1px solid #334155;padding:12px;border-radius:8px;overflow:auto}</style></head><body><h2>CodeLion Exported Project</h2><pre>" + code + "</pre></body></html>";
+                const html = "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'/><meta name='viewport' content='width=device-width,initial-scale=1.0'/><meta name='theme-color' content='#0F172A'/><title>CodeLion Project</title><style>body{margin:0;background:#0F172A;color:#F8FAFC;font-family:system-ui,sans-serif;padding:16px}pre{background:#1E293B;border:1px solid #334155;padding:12px;border-radius:8px;overflow:auto}</style></head><body><h2>CodeLion Exported Project</h2><pre>" + code + "</pre></body></html>";
                 const blob = new Blob([html], { type: "text/html" });
                 const a = document.createElement("a");
                 a.href = URL.createObjectURL(blob);
