@@ -1,0 +1,109 @@
+name: ConciseLang — Direct Flat Export (sdk branch)
+
+on:
+  push:
+    branches: [ sdk ]
+    paths:
+      - '*.cl'
+      - '.github/workflows/export.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  export-desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux-x64
+            ext: ""
+          - os: windows-latest
+            target: windows-x64
+            ext: ".exe"
+          - os: macos-latest
+            target: macos-arm64
+            ext: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout sdk branch
+        uses: actions/checkout@v4
+        with:
+          ref: sdk
+
+      - name: Compile conciselang_c
+        shell: bash
+        run: |
+          if [ -f "conciselang_c.cpp" ]; then
+            g++ -std=c++20 -O2 conciselang_c.cpp -o "conciselang_c${{ matrix.ext }}"
+          else
+            git fetch origin main --depth=1
+            git show origin/main:src/conciselang_c.cpp > /tmp/conciselang_c.cpp
+            g++ -std=c++20 -O2 /tmp/conciselang_c.cpp -o "conciselang_c${{ matrix.ext }}"
+          fi
+
+      - name: Export & Compile root *.cl files directly
+        shell: bash
+        run: |
+          for cl_file in *.cl; do
+            [ -e "$cl_file" ] || { echo "No .cl files in root of sdk branch."; exit 0; }
+            name="${cl_file%.cl}"
+            echo "=== $cl_file -> $name${{ matrix.ext }} ==="
+            "./conciselang_c${{ matrix.ext }}" "$cl_file" .
+            g++ -std=c++20 -O2 MainScene.cpp -I. -o "${name}${{ matrix.ext }}"
+            rm -f MainScene.cpp MainScene.h
+          done
+
+      - name: Upload ${{ matrix.target }} Binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: cl-${{ matrix.target }}
+          path: |
+            *
+            !*.cl
+            !*.h
+            !*.cpp
+            !*.md
+            !conciselang_c*
+            !.git/**
+            !.github/**
+
+  export-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout sdk branch
+        uses: actions/checkout@v4
+        with:
+          ref: sdk
+
+      - name: Build host conciselang_c
+        run: |
+          if [ -f "conciselang_c.cpp" ]; then
+            g++ -std=c++20 -O2 conciselang_c.cpp -o conciselang_c
+          else
+            git fetch origin main --depth=1
+            git show origin/main:src/conciselang_c.cpp > /tmp/conciselang_c.cpp
+            g++ -std=c++20 -O2 /tmp/conciselang_c.cpp -o conciselang_c
+          fi
+
+      - name: Export & Cross-Compile root *.cl files for Android (arm64-v8a)
+        run: |
+          NDK="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-$(ls -d ${ANDROID_HOME}/ndk/* | sort -V | tail -n 1)}}"
+          CXX="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang++"
+
+          for cl_file in *.cl; do
+            [ -e "$cl_file" ] || { echo "No .cl files in root of sdk branch."; exit 0; }
+            name="${cl_file%.cl}"
+            echo "=== $cl_file -> ${name}-android-arm64 ==="
+            ./conciselang_c "$cl_file" .
+            "$CXX" -std=c++20 -O2 MainScene.cpp -I. -o "${name}-android-arm64"
+            rm -f MainScene.cpp MainScene.h
+          done
+
+      - name: Upload Android Binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: cl-android-arm64
+          path: "*-android-arm64"
