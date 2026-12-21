@@ -11,9 +11,9 @@ permissions:
   contents: write
 
 env:
-  APP_NAME: "ConciseLang"
-  APP_ID: "dev.conciselang"
-  APP_SLUG: "conciselang"        # lowercase, no spaces (used for filenames & .deb package)
+  APP_NAME: "omniscript"
+  APP_ID: "dev.script"
+  APP_SLUG: "omniscript"        # lowercase, no spaces (used for filenames & .deb package)
   APP_VERSION: "1.0.0"
   APP_VERSION_CODE: "1"          # Android integer version (bump for updates)
   APP_MAINTAINER: "ConciseLang"
