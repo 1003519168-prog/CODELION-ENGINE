@@ -10,6 +10,15 @@ on:
 permissions:
   contents: write
 
+env:
+  APP_NAME: "OmniText"
+  APP_ID: "dev.Omnitext"
+  APP_SLUG: "omnitext"        # lowercase, no spaces (used for filenames & .deb package)
+  APP_VERSION: "1.0.0"
+  APP_VERSION_CODE: "1"          # Android integer version (bump for updates)
+  APP_MAINTAINER: "ConciseLang"
+  APP_DESCRIPTION: "ConciseLang C++20 transpiler and SDK"
+
 jobs:
   verify-cross-platform:
     strategy:
@@ -37,37 +46,39 @@ jobs:
       - name: Package Linux (.deb)
         if: matrix.os == 'ubuntu-latest'
         run: |
-          mkdir -p pkg/conciselang/DEBIAN pkg/conciselang/usr/local/bin
-          cp build/conciselang_c pkg/conciselang/usr/local/bin/conciselang_c
-          chmod 755 pkg/conciselang/usr/local/bin/conciselang_c
-          cat <<'EOF' > pkg/conciselang/DEBIAN/control
-          Package: conciselang
-          Version: 1.0.0
+          mkdir -p pkg/${APP_SLUG}/DEBIAN pkg/${APP_SLUG}/usr/local/bin
+          cp build/conciselang_c pkg/${APP_SLUG}/usr/local/bin/${APP_SLUG}
+          chmod 755 pkg/${APP_SLUG}/usr/local/bin/${APP_SLUG}
+          cat <<EOF > pkg/${APP_SLUG}/DEBIAN/control
+          Package: ${APP_SLUG}
+          Version: ${APP_VERSION}
           Section: devel
           Priority: optional
           Architecture: amd64
-          Maintainer: ConciseLang
-          Description: ConciseLang C++20 transpiler and SDK
+          Maintainer: ${APP_MAINTAINER}
+          Description: ${APP_DESCRIPTION}
           EOF
-          dpkg-deb --build pkg/conciselang conciselang-linux.deb
+          dpkg-deb --build pkg/${APP_SLUG} ${APP_SLUG}-linux.deb
 
       - name: Package macOS (.app)
         if: matrix.os == 'macos-latest'
         run: |
-          APP="ConciseLang.app"
+          APP="${APP_NAME}.app"
           mkdir -p "$APP/Contents/MacOS"
-          cp build/conciselang_c "$APP/Contents/MacOS/conciselang_c"
-          chmod +x "$APP/Contents/MacOS/conciselang_c"
-          cat <<'EOF' > "$APP/Contents/Info.plist"
+          cp build/conciselang_c "$APP/Contents/MacOS/${APP_SLUG}"
+          chmod +x "$APP/Contents/MacOS/${APP_SLUG}"
+          cat <<EOF > "$APP/Contents/Info.plist"
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
           <dict>
-            <key>CFBundleExecutable</key><string>conciselang_c</string>
-            <key>CFBundleIdentifier</key><string>dev.conciselang.app</string>
-            <key>CFBundleName</key><string>ConciseLang</string>
+            <key>CFBundleExecutable</key><string>${APP_SLUG}</string>
+            <key>CFBundleIdentifier</key><string>${APP_ID}.app</string>
+            <key>CFBundleName</key><string>${APP_NAME}</string>
+            <key>CFBundleDisplayName</key><string>${APP_NAME}</string>
             <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleVersion</key><string>1.0.0</string>
+            <key>CFBundleVersion</key><string>${APP_VERSION}</string>
+            <key>CFBundleShortVersionString</key><string>${APP_VERSION}</string>
           </dict>
           </plist>
           EOF
@@ -75,10 +86,10 @@ jobs:
       - name: Upload Platform Package
         uses: actions/upload-artifact@v4
         with:
-          name: conciselang-${{ matrix.os }}
+          name: ${{ env.APP_SLUG }}-${{ matrix.os }}
           path: |
-            conciselang-linux.deb
-            ConciseLang.app/**
+            ${{ env.APP_SLUG }}-linux.deb
+            ${{ env.APP_NAME }}.app/**
             build/**/conciselang_c.exe
 
   build-android-apk:
@@ -121,14 +132,14 @@ jobs:
           mkdir -p apk_work/lib/arm64-v8a
           cp build-android/conciselang_c apk_work/lib/arm64-v8a/libconciselang_c.so
 
-          cat <<'EOF' > apk_work/AndroidManifest.xml
+          cat <<EOF > apk_work/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-              package="dev.conciselang"
-              android:versionCode="1"
-              android:versionName="1.0.0">
+              package="${APP_ID}"
+              android:versionCode="${APP_VERSION_CODE}"
+              android:versionName="${APP_VERSION}">
               <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
-              <application android:label="ConciseLang" android:hasCode="false">
+              <application android:label="${APP_NAME}" android:hasCode="false">
               </application>
           </manifest>
           EOF
@@ -143,20 +154,20 @@ jobs:
           keytool -genkeypair -v -keystore apk_work/debug.keystore \
             -storepass android -alias androiddebugkey -keypass android \
             -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=ConciseLang,O=Dev,C=US"
+            -dname "CN=${APP_NAME},O=${APP_MAINTAINER},C=US"
           "$BT/apksigner" sign \
             --ks apk_work/debug.keystore \
             --ks-pass pass:android \
-            --out conciselang-android.apk \
+            --out "${APP_SLUG}-android.apk" \
             apk_work/aligned.apk
 
-          ls -lh conciselang-android.apk
+          ls -lh "${APP_SLUG}-android.apk"
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
-          name: conciselang-android
-          path: conciselang-android.apk
+          name: ${{ env.APP_SLUG }}-android
+          path: ${{ env.APP_SLUG }}-android.apk
 
   export-releases:
     needs: [verify-cross-platform, build-android-apk]
@@ -172,14 +183,14 @@ jobs:
       - name: Rename & Prepare Direct Downloads (No Overwrites)
         run: |
           mkdir -p dist
-          find release-files -name "*.deb" -exec cp {} dist/conciselang-linux.deb \;
-          find release-files -name "*.apk" -exec cp {} dist/conciselang-android.apk \;
-          find release-files -name "*.exe" -exec cp {} dist/conciselang-windows.exe \;
-          if [ -d release-files/conciselang-macos-latest/ConciseLang.app ]; then
-            cp -r release-files/conciselang-macos-latest/ConciseLang.app dist/ConciseLang.app
-            chmod +x dist/ConciseLang.app/Contents/MacOS/conciselang_c
-            tar -czf dist/ConciseLang-macos.app.tar.gz -C dist ConciseLang.app
-            rm -rf dist/ConciseLang.app
+          find release-files -name "*.deb" -exec cp {} "dist/${APP_SLUG}-linux.deb" \;
+          find release-files -name "*.apk" -exec cp {} "dist/${APP_SLUG}-android.apk" \;
+          find release-files -name "*.exe" -exec cp {} "dist/${APP_SLUG}-windows.exe" \;
+          if [ -d "release-files/${APP_SLUG}-macos-latest/${APP_NAME}.app" ]; then
+            cp -r "release-files/${APP_SLUG}-macos-latest/${APP_NAME}.app" "dist/${APP_NAME}.app"
+            chmod +x "dist/${APP_NAME}.app/Contents/MacOS/${APP_SLUG}"
+            tar -czf "dist/${APP_SLUG}-macos.app.tar.gz" -C dist "${APP_NAME}.app"
+            rm -rf "dist/${APP_NAME}.app"
           fi
           ls -lh dist/
 
@@ -187,7 +198,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: "ConciseLang — Direct App Builds"
-          body: "Built automatically from the ConciseLang template repo. Android (.apk), Windows (.exe), Linux (.deb), and macOS (.app bundle)."
+          name: "${{ env.APP_NAME }} v${{ env.APP_VERSION }} — Direct App Builds"
+          body: "Built automatically from the ${{ env.APP_NAME }} template repo. Android (.apk), Windows (.exe), Linux (.deb), and macOS (.app bundle)."
           files: dist/*
           make_latest: true
