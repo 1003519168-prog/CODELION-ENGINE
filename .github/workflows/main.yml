@@ -11,9 +11,9 @@ permissions:
   contents: write
 
 env:
-  APP_NAME: "OmniText"
-  APP_ID: "dev.Omnitext"
-  APP_SLUG: "omnitext"        # lowercase, no spaces (used for filenames & .deb package)
+  APP_NAME: "ConciseLang"
+  APP_ID: "dev.conciselang"
+  APP_SLUG: "conciselang"        # lowercase, no spaces (used for filenames & .deb package)
   APP_VERSION: "1.0.0"
   APP_VERSION_CODE: "1"          # Android integer version (bump for updates)
   APP_MAINTAINER: "ConciseLang"
@@ -43,13 +43,17 @@ jobs:
           "$BIN" examples/main.cl out
           ls -la out/
 
-      - name: Package Linux (.deb)
+      - name: Package Linux (.deb with Launcher Entry)
         if: matrix.os == 'ubuntu-latest'
         run: |
-          mkdir -p pkg/${APP_SLUG}/DEBIAN pkg/${APP_SLUG}/usr/local/bin
-          cp build/conciselang_c pkg/${APP_SLUG}/usr/local/bin/${APP_SLUG}
-          chmod 755 pkg/${APP_SLUG}/usr/local/bin/${APP_SLUG}
-          cat <<EOF > pkg/${APP_SLUG}/DEBIAN/control
+          mkdir -p "pkg/${APP_SLUG}/DEBIAN" \
+                   "pkg/${APP_SLUG}/usr/local/bin" \
+                   "pkg/${APP_SLUG}/usr/share/applications"
+
+          cp build/conciselang_c "pkg/${APP_SLUG}/usr/local/bin/${APP_SLUG}"
+          chmod 755 "pkg/${APP_SLUG}/usr/local/bin/${APP_SLUG}"
+
+          cat <<EOF > "pkg/${APP_SLUG}/DEBIAN/control"
           Package: ${APP_SLUG}
           Version: ${APP_VERSION}
           Section: devel
@@ -58,7 +62,18 @@ jobs:
           Maintainer: ${APP_MAINTAINER}
           Description: ${APP_DESCRIPTION}
           EOF
-          dpkg-deb --build pkg/${APP_SLUG} ${APP_SLUG}-linux.deb
+
+          cat <<EOF > "pkg/${APP_SLUG}/usr/share/applications/${APP_SLUG}.desktop"
+          [Desktop Entry]
+          Name=${APP_NAME}
+          Comment=${APP_DESCRIPTION}
+          Exec=/usr/local/bin/${APP_SLUG}
+          Terminal=true
+          Type=Application
+          Categories=Development;IDE;
+          EOF
+
+          dpkg-deb --build "pkg/${APP_SLUG}" "${APP_SLUG}-linux.deb"
 
       - name: Package macOS (.app)
         if: matrix.os == 'macos-latest'
@@ -124,13 +139,17 @@ jobs:
           cmake --build build-android --config Release
           ls -lh build-android/conciselang_c
 
-      - name: Package & Sign APK Directly (No Gradle — ~5s)
+      - name: Package & Sign Launchable APK (No Gradle — ~8s)
         run: |
           BT=$(ls -d ${ANDROID_HOME}/build-tools/* | sort -V | tail -n 1)
           AJ=$(ls -d ${ANDROID_HOME}/platforms/android-* | sort -V | tail -n 1)/android.jar
+          PKG_DIR="apk_work/src/$(echo "$APP_ID" | tr '.' '/')"
 
-          mkdir -p apk_work/lib/arm64-v8a
+          mkdir -p "$PKG_DIR" apk_work/obj apk_work/dex apk_work/lib/arm64-v8a apk_work/assets
           cp build-android/conciselang_c apk_work/lib/arm64-v8a/libconciselang_c.so
+
+          # Bundle web editor assets if present
+          [ -f editor/index.html ] && cp -r editor/* apk_work/assets/
 
           cat <<EOF > apk_work/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
@@ -139,17 +158,68 @@ jobs:
               android:versionCode="${APP_VERSION_CODE}"
               android:versionName="${APP_VERSION}">
               <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
-              <application android:label="${APP_NAME}" android:hasCode="false">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <application android:label="${APP_NAME}" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
               </application>
           </manifest>
           EOF
 
+          cat <<EOF > "$PKG_DIR/MainActivity.java"
+          package ${APP_ID};
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.TextView;
+          import java.io.IOException;
+          import java.util.Arrays;
+
+          public class MainActivity extends Activity {
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  try {
+                      String[] assets = getAssets().list("");
+                      if (assets != null && Arrays.asList(assets).contains("index.html")) {
+                          WebView wv = new WebView(this);
+                          wv.getSettings().setJavaScriptEnabled(true);
+                          wv.getSettings().setDomStorageEnabled(true);
+                          wv.setWebViewClient(new WebViewClient());
+                          wv.loadUrl("file:///android_asset/index.html");
+                          setContentView(wv);
+                          return;
+                      }
+                  } catch (IOException ignored) {}
+
+                  TextView tv = new TextView(this);
+                  tv.setText("${APP_NAME} v${APP_VERSION}\n\nReady.\nNative binary:\n" + getApplicationInfo().nativeLibraryDir + "/libconciselang_c.so");
+                  tv.setPadding(48, 96, 48, 48);
+                  setContentView(tv);
+              }
+          }
+          EOF
+
+          # 1. Compile Java -> .class -> classes.dex (no Gradle)
+          javac --release 11 -cp "$AJ" -d apk_work/obj "$PKG_DIR/MainActivity.java"
+          "$BT/d8" --lib "$AJ" --output apk_work/dex $(find apk_work/obj -name "*.class")
+
+          # 2. Link manifest & assets into base APK
           "$BT/aapt2" link -o apk_work/unsigned.apk \
             -I "$AJ" \
-            --manifest apk_work/AndroidManifest.xml
+            --manifest apk_work/AndroidManifest.xml \
+            -A apk_work/assets
 
+          # 3. Inject classes.dex & native arm64-v8a binary
+          (cd apk_work/dex && zip -u ../unsigned.apk classes.dex)
           (cd apk_work && zip -u unsigned.apk lib/arm64-v8a/libconciselang_c.so)
 
+          # 4. Align & sign
           "$BT/zipalign" -f -p 4 apk_work/unsigned.apk apk_work/aligned.apk
           keytool -genkeypair -v -keystore apk_work/debug.keystore \
             -storepass android -alias androiddebugkey -keypass android \
