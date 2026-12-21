@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 env:
-  TEMPLATE_CACHE_VERSION: v2
+  TEMPLATE_CACHE_VERSION: v3
 
 jobs:
   # ── 1. Desktop: Linux (ELF), Windows (.exe), macOS (.app / .dmg) ───────────
@@ -69,17 +69,12 @@ jobs:
         env:
           AX_ROOT: ${{ github.workspace }}/axmol
         run: |
-          mkdir -p template_bin
-          rm -rf tpl build_tpl
+          mkdir -p template_bin tpl
+          rm -rf tpl/* build_tpl
 
-          TPL_DIR=$(find axmol/templates -maxdepth 2 -type d \( -name "default" -o -name "cpp-template-default" \) | head -n 1)
-          if [ -z "$TPL_DIR" ]; then
-            echo "::error::Could not find Axmol default template in axmol/templates"
-            ls -la axmol/templates
-            exit 1
-          fi
-          echo "Using template: $TPL_DIR"
-          cp -r "$TPL_DIR" tpl
+          # Merge Axmol's shared common files with the cpp template
+          cp -r axmol/templates/common/. tpl/
+          cp -r axmol/templates/cpp/. tpl/
           cp sdk_repo/cl.h tpl/Source/cl.h
 
           cmake -S tpl -B build_tpl -DCMAKE_BUILD_TYPE=Release
@@ -183,17 +178,12 @@ jobs:
         env:
           AX_ROOT: ${{ github.workspace }}/axmol
         run: |
-          mkdir -p template_bin
-          rm -rf tpl
+          mkdir -p template_bin tpl
+          rm -rf tpl/*
 
-          TPL_DIR=$(find axmol/templates -maxdepth 2 -type d \( -name "default" -o -name "cpp-template-default" \) | head -n 1)
-          if [ -z "$TPL_DIR" ]; then
-            echo "::error::Could not find Axmol default template in axmol/templates"
-            ls -la axmol/templates
-            exit 1
-          fi
-          echo "Using template: $TPL_DIR"
-          cp -r "$TPL_DIR" tpl
+          # Merge Axmol's shared common files with the cpp template
+          cp -r axmol/templates/common/. tpl/
+          cp -r axmol/templates/cpp/. tpl/
           cp sdk_repo/cl.h tpl/Source/cl.h
 
           cd tpl/proj.android
