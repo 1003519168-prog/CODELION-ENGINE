@@ -4,7 +4,7 @@ on:
   push:
     branches: [ main ]
     paths:
-      - '.github/workflows/bootstrap.yml'
+      - '.github/workflows/Bootstrap.yml'
   workflow_dispatch:
 
 permissions:
@@ -313,18 +313,14 @@ jobs:
           cat <<'EOF' > README.md
           # ConciseLang
 
-          Self-contained C++20 procedural game language SDK & `.cl` → Axmol C++20 transpiler.
+          Self-contained C++20 procedural game language SDK & `.cl` -> Axmol C++20 transpiler.
 
-          ## Build
-          ```bash
-          cmake -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --config Release
-          ```
+          Build:
+            cmake -B build -DCMAKE_BUILD_TYPE=Release
+            cmake --build build --config Release
 
-          ## Transpile
-          ```bash
-          ./build/conciselang_c examples/main.cl out/
-          ```
+          Transpile:
+            ./build/conciselang_c examples/main.cl out/
           EOF
 
       - name: Commit & Push Initialized Project to Repo
