@@ -415,10 +415,13 @@ jobs:
         with:
           path: release-files
 
-      - name: Flatten & Prepare Direct Downloads
+      - name: Rename & Prepare Direct Downloads (No Overwrites)
         run: |
           mkdir -p dist
-          find release-files -type f -exec cp {} dist/ \;
+          [ -f release-files/conciselang_c-ubuntu-latest/conciselang_c ] && cp release-files/conciselang_c-ubuntu-latest/conciselang_c dist/conciselang_c-linux
+          [ -f release-files/conciselang_c-macos-latest/conciselang_c ]  && cp release-files/conciselang_c-macos-latest/conciselang_c dist/conciselang_c-macos
+          [ -f release-files/conciselang_c-android-arm64/conciselang_c ] && cp release-files/conciselang_c-android-arm64/conciselang_c dist/conciselang_c-android-arm64
+          find release-files/conciselang_c-windows-latest -name "*.exe" -exec cp {} dist/conciselang_c-windows.exe \;
           ls -lh dist/
 
       - name: Publish Unzipped Apps to GitHub Releases
