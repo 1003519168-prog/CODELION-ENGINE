@@ -1,6 +1,6 @@
 # editor.cl — Zero-Clutter Code/Text Editor in ConciseLang
 # Supports changing & exporting ANY filetype directly (e.g. main.cl, app.cpp, index.html, notes.md)
-
+#easteregg
 let filename = "untitled.cl"
 let line_count = 1
 let dirty = 0
