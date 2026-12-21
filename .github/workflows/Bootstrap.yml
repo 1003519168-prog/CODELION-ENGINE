@@ -1,60 +1,114 @@
-name: ConciseLang v27 — Errbusters (Live Preview + Axmol C++20 Diagnostics)
+name: ConciseLang — Self-Init & Build Template Repo (Linux, Windows, macOS, Android)
 
 on:
   push:
     branches: [ main ]
+    paths:
+      - '.github/workflows/bootstrap.yml'
   workflow_dispatch:
-    inputs:
-      main_cl:
-        description: "User main.cl source code"
-        required: false
-        default: ""
-      target:
-        description: "Build target (all, android, linux, windows)"
-        required: false
-        default: "all"
-      app_name:
-        description: "App / Game Name"
-        required: false
-        default: "ConciseLang App"
 
 permissions:
-  contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: "pages"
-  cancel-in-progress: false
-
-env:
-  AXMOL_VERSION: "2.2.0"
+  contents: write
 
 jobs:
-  prepare-source:
+  init-and-build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v4
+        with:
+          ref: main
 
-      - name: Write AGENTS.md & ConciseLang v27 Transpiler
+      - name: Initialize ConciseLang Project Files
         run: |
-          mkdir -p compiler examples
+          mkdir -p include/conciselang src examples
 
-          cat <<'EOF' > AGENTS.md
-          # ConciseLang (.cl) v27 — Language Spec
+          cat <<'EOF' > CMakeLists.txt
+          cmake_minimum_required(VERSION 3.20)
+          project(ConciseLang LANGUAGES CXX)
 
-          Code-first, procedural game language. Runs instantly in the browser preview and transpiles to native Axmol C++20 (`MainScene.h` / `MainScene.cpp`).
+          set(CMAKE_CXX_STANDARD 20)
+          set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-          - Variables: `let score = 0`, `score += 1`, `score -= 1`
-          - Shapes: `entity("cube"|"circle", color.sky, vec3(x,y,z))`, `circle(color, vec2(x,y), r)`, `rect(color, vec2(x,y), vec2(w,h))`
-          - HUD: `text(hud, "Score: {score}", vec2(x,y))`, `set_text(hud, "Score: {score}")`
-          - Loop & Input: `on_update:`, `if held("d"):`, `if touch:`, `if score > 5:`, `move(p, vec3(dx,dy,0))`, `set_pos(c, vec2(x,y))`
-          - Collisions: `on_collide(player, coin):`
-          - Procedural Audio: `beep("square", 220, 660, 0.14, 0.35)`, `noise(0.2, 0.4)`, `sfx("jump"|"coin"|"hit")`
+          add_library(conciselang_synth INTERFACE)
+          add_library(conciselang::synth ALIAS conciselang_synth)
+          target_include_directories(conciselang_synth INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
+          add_executable(conciselang_c src/conciselang_c.cpp)
+          target_link_libraries(conciselang_c PRIVATE conciselang::synth)
+
+          install(TARGETS conciselang_c RUNTIME DESTINATION bin)
           EOF
 
-          cat <<'EOF' > compiler/conciselang_c.cpp
+          cat <<'EOF' > include/conciselang/synth.hpp
+          #pragma once
+          #include <cmath>
+          #include <cstdint>
+          #include <cstdlib>
+          #include <fstream>
+          #include <string>
+          #include <vector>
+
+          namespace conciselang {
+
+          inline std::vector<int16_t> generate_pcm(
+              const std::string& wave,
+              float f0,
+              float f1,
+              float duration_s,
+              float volume = 0.35f,
+              int sample_rate = 44100
+          ) {
+              if (duration_s <= 0.0f) return {};
+              const int frames = static_cast<int>(sample_rate * duration_s);
+              std::vector<int16_t> pcm(frames);
+              float phase = 0.0f;
+
+              for (int i = 0; i < frames; ++i) {
+                  const float t = static_cast<float>(i) / frames;
+                  const float freq = f0 + (f1 - f0) * t;
+                  phase += 6.2831853f * freq / sample_rate;
+
+                  float s = 0.0f;
+                  if (wave == "square")        s = (std::sin(phase) >= 0.0f) ? 1.0f : -1.0f;
+                  else if (wave == "triangle") s = 0.63661977f * std::asin(std::sin(phase));
+                  else if (wave == "noise")    s = (static_cast<float>(std::rand()) / RAND_MAX) * 2.0f - 1.0f;
+                  else                         s = std::sin(phase);
+
+                  const float env = 1.0f - t;
+                  pcm[i] = static_cast<int16_t>(s * env * volume * 32767.0f);
+              }
+              return pcm;
+          }
+
+          inline bool write_wav(const std::string& path, const std::vector<int16_t>& pcm, int sample_rate = 44100) {
+              std::ofstream out(path, std::ios::binary);
+              if (!out) return false;
+
+              const uint32_t data_bytes = static_cast<uint32_t>(pcm.size() * sizeof(int16_t));
+              const uint32_t riff_size = 36 + data_bytes;
+              const uint32_t byte_rate = sample_rate * 2;
+              const uint32_t sr = sample_rate;
+              const uint32_t sub1 = 16;
+              const uint16_t fmt = 1, ch = 1, block_align = 2, bps = 16;
+
+              out.write("RIFF", 4);     out.write(reinterpret_cast<const char*>(&riff_size), 4);
+              out.write("WAVEfmt ", 8); out.write(reinterpret_cast<const char*>(&sub1), 4);
+              out.write(reinterpret_cast<const char*>(&fmt), 2);
+              out.write(reinterpret_cast<const char*>(&ch), 2);
+              out.write(reinterpret_cast<const char*>(&sr), 4);
+              out.write(reinterpret_cast<const char*>(&byte_rate), 4);
+              out.write(reinterpret_cast<const char*>(&block_align), 2);
+              out.write(reinterpret_cast<const char*>(&bps), 2);
+              out.write("data", 4);     out.write(reinterpret_cast<const char*>(&data_bytes), 4);
+              out.write(reinterpret_cast<const char*>(pcm.data()), data_bytes);
+              return true;
+          }
+
+          } // namespace conciselang
+          EOF
+
+          cat <<'EOF' > src/conciselang_c.cpp
           #include <cctype>
           #include <filesystem>
           #include <fstream>
@@ -120,14 +174,21 @@ jobs:
           }
 
           int main(int argc, char* argv[]) {
-              if (argc < 3) return 1;
+              if (argc < 3) {
+                  std::cerr << "Usage: conciselang_c <input.cl> <output_dir>\n";
+                  return 1;
+              }
               std::ifstream in(argv[1]);
-              if (!in) return 1;
+              if (!in) {
+                  std::cerr << "[ConciseLang] Cannot open " << argv[1] << "\n";
+                  return 1;
+              }
               fs::path out_dir = argv[2];
               fs::create_directories(out_dir);
 
               std::vector<std::string> init_lines, update_lines;
-              bool in_update = false; int depth = 0;
+              bool in_update = false;
+              int depth = 0;
 
               std::regex re_let(R"(^let\s+(\w+)\s*=\s*(.+)$)");
               std::regex re_assign(R"(^(\w+)\s*(\+=|-=|=)\s*(.+)$)");
@@ -202,17 +263,11 @@ jobs:
                   << "  std::unordered_map<std::string, float> _vars;\n  std::unordered_map<ax::EventKeyboard::KeyCode, bool> _keys;\n  bool _touching = false;\n};\n";
 
               std::ofstream cpp(out_dir / "MainScene.cpp");
-              cpp << "#include \"MainScene.h\"\n#include \"audio/AudioEngine.h\"\n#include <cmath>\n#include <cstdint>\n#include <cstdlib>\n#include <fstream>\n#include <vector>\nUSING_NS_AX;\n\n"
+              cpp << "#include \"MainScene.h\"\n#include \"conciselang/synth.hpp\"\n#include \"audio/AudioEngine.h\"\n#include <cmath>\nUSING_NS_AX;\n\n"
                   << "static void cl_play_synth(const std::string& wave, float f0, float f1, float dur, float vol) {\n"
-                  << "  if (dur <= 0.0f) return; const int sr = 44100, frames = (int)(sr * dur); std::vector<int16_t> pcm(frames); float phase = 0.0f;\n"
-                  << "  for (int i = 0; i < frames; ++i) { float t = (float)i / frames; phase += 6.2831853f * (f0 + (f1 - f0) * t) / sr;\n"
-                  << "    float s = wave==\"square\" ? (std::sin(phase)>=0?1.f:-1.f) : wave==\"triangle\" ? 0.6366f*std::asin(std::sin(phase)) : wave==\"noise\" ? ((float)std::rand()/RAND_MAX)*2.f-1.f : std::sin(phase);\n"
-                  << "    pcm[i] = (int16_t)(s * (1.f - t) * vol * 32767.f); }\n"
+                  << "  auto pcm = conciselang::generate_pcm(wave, f0, f1, dur, vol);\n"
                   << "  std::string path = FileUtils::getInstance()->getWritablePath() + \"_cl_\" + wave + \".wav\";\n"
-                  << "  uint32_t db = (uint32_t)(pcm.size()*2), rf = 36+db, br = sr*2, sru = sr, s1 = 16; uint16_t ba=2, bps=16, fmt=1, ch=1;\n"
-                  << "  std::ofstream o(path, std::ios::binary); o.write(\"RIFF\",4); o.write((char*)&rf,4); o.write(\"WAVEfmt \",8); o.write((char*)&s1,4);\n"
-                  << "  o.write((char*)&fmt,2); o.write((char*)&ch,2); o.write((char*)&sru,4); o.write((char*)&br,4); o.write((char*)&ba,2); o.write((char*)&bps,2);\n"
-                  << "  o.write(\"data\",4); o.write((char*)&db,4); o.write((char*)pcm.data(),db); o.close(); AudioEngine::play2d(path);\n}\n\n"
+                  << "  if (conciselang::write_wav(path, pcm)) AudioEngine::play2d(path);\n}\n\n"
                   << "bool MainScene::checkCollide(const std::string& a, const std::string& b) {\n"
                   << "  auto ia = _entities.find(a), ib = _entities.find(b); if (ia==_entities.end()||ib==_entities.end()) return false;\n"
                   << "  auto pa = ia->second.node->getPosition(), pb = ib->second.node->getPosition();\n"
@@ -231,8 +286,7 @@ jobs:
           }
           EOF
 
-          if [ ! -f "examples/main.cl" ]; then
-            cat <<'EOF' > examples/main.cl
+          cat <<'EOF' > examples/main.cl
           let score = 0
           player = entity("cube", color.sky, vec3(-2, 0, 0))
           coin = circle(color.amber, vec2(3, 0), 18)
@@ -255,171 +309,82 @@ jobs:
             end
           end
           EOF
+
+          cat <<'EOF' > README.md
+          # ConciseLang
+
+          Self-contained C++20 procedural game language SDK & `.cl` → Axmol C++20 transpiler.
+
+          ## Build
+          ```bash
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release
+          ```
+
+          ## Transpile
+          ```bash
+          ./build/conciselang_c examples/main.cl out/
+          ```
+          EOF
+
+      - name: Commit & Push Initialized Project to Repo
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add CMakeLists.txt include/ src/ examples/ README.md
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: initialize ConciseLang self-contained C++20 SDK"
+            git push origin main
           fi
 
-      - name: Compile & Verify Transpiler
-        env:
-          INPUT_MAIN_CL: ${{ github.event.inputs.main_cl }}
-        run: |
-          g++ -std=c++20 -O2 compiler/conciselang_c.cpp -o conciselang_c
-          if [ -n "$INPUT_MAIN_CL" ]; then printf '%s\n' "$INPUT_MAIN_CL" > examples/main.cl; fi
-          mkdir -p generated-source
-          ./conciselang_c examples/main.cl generated-source
-
-      - uses: actions/upload-artifact@v4
+  verify-cross-platform:
+    needs: init-and-build
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
         with:
-          name: conciselang-source
-          path: |
-            AGENTS.md
-            compiler/conciselang_c.cpp
-            examples/main.cl
-            generated-source/MainScene.h
-            generated-source/MainScene.cpp
+          ref: main
 
-  build-linux-axmol:
-    needs: prepare-source
-    if: github.event_name == 'push' || github.event.inputs.target == 'all' || github.event.inputs.target == 'linux'
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    steps:
-      - uses: actions/download-artifact@v4
-        with: { name: conciselang-source }
-      - name: Cache Axmol Source
-        id: cache-axmol
-        uses: actions/cache@v4
-        with: { path: axmol, key: axmol-src-rec-${{ env.AXMOL_VERSION }} }
-      - name: Install Linux Deps
+      - name: Configure & Build
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
-            libgl1-mesa-dev libgtk-3-dev libasound2-dev libpulse-dev libopenal-dev libfontconfig1-dev ninja-build cmake
-      - name: Clone Axmol (recursive)
-        if: steps.cache-axmol.outputs.cache-hit != 'true'
-        run: git clone --recursive --depth 1 --branch v${{ env.AXMOL_VERSION }} https://github.com/axmolengine/axmol.git axmol
-      - name: Build Linux Binary (with diagnostics)
-        run: |
-          set -e
-          mkdir -p app
-          cp -r axmol/templates/cpp-template-default/* app/
-          cp generated-source/MainScene.h generated-source/MainScene.cpp app/Source/
-          cmake -S app -B build-linux -G Ninja -DAX_ROOT="$PWD/axmol" -DCMAKE_BUILD_TYPE=Release 2>&1 | tee cmake-linux.log
-          cmake --build build-linux --config Release 2>&1 | tee build-linux.log
-          mkdir -p dist-linux
-          find build-linux/bin -type f -executable -exec cp {} dist-linux/conciselang-app \;
-      - uses: actions/upload-artifact@v4
-        if: success()
-        with: { name: conciselang-linux, path: dist-linux/conciselang-app }
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release
 
-  build-android-axmol:
-    needs: prepare-source
-    if: github.event_name == 'push' || github.event.inputs.target == 'all' || github.event.inputs.target == 'android'
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    steps:
-      - uses: actions/download-artifact@v4
-        with: { name: conciselang-source }
-      - uses: actions/setup-java@v4
-        with: { distribution: 'temurin', java-version: '17' }
-      - name: Cache Axmol Source
-        id: cache-axmol
-        uses: actions/cache@v4
-        with: { path: axmol, key: axmol-src-rec-${{ env.AXMOL_VERSION }} }
-      - name: Clone Axmol (recursive)
-        if: steps.cache-axmol.outputs.cache-hit != 'true'
-        run: git clone --recursive --depth 1 --branch v${{ env.AXMOL_VERSION }} https://github.com/axmolengine/axmol.git axmol
-      - name: Build & Sign Android 16 APK
-        env: { AX_ROOT: "${{ github.workspace }}/axmol" }
+      - name: Transpile Example
+        shell: bash
         run: |
-          set -e
-          mkdir -p app
-          cp -r axmol/templates/cpp-template-default/* app/
-          cp generated-source/MainScene.h generated-source/MainScene.cpp app/Source/
-          cd app/proj.android
-          chmod +x gradlew
-          ./gradlew assembleRelease -PPROP_TARGET_SDK_VERSION=34 --no-daemon
-          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          BUILD_TOOLS="$(ls -d "$SDK/build-tools"/* | sort -V | tail -n 1)"
-          RAW_APK="$(find . -name "*.apk" | head -n 1)"
-          "$BUILD_TOOLS/zipalign" -f -p 4 "$RAW_APK" aligned.apk
-          keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=ConciseLang,O=ConciseLang,C=US"
-          "$BUILD_TOOLS/apksigner" sign --ks debug.keystore --ks-pass pass:android --key-pass pass:android --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out "${{ github.workspace }}/conciselang-android.apk" aligned.apk
-      - uses: actions/upload-artifact@v4
-        if: success()
-        with: { name: conciselang-android, path: conciselang-android.apk }
+          BIN=$(find build -type f \( -name "conciselang_c" -o -name "conciselang_c.exe" \) | head -n 1)
+          mkdir -p out
+          "$BIN" examples/main.cl out
+          ls -la out/
 
-  deploy-pwa:
-    needs: [prepare-source]
-    if: github.event_name == 'push'
+  build-android-cli:
+    needs: init-and-build
     runs-on: ubuntu-latest
-    environment: { name: github-pages, url: "${{ steps.deployment.outputs.page_url }}" }
     steps:
-      - run: mkdir -p dist-pwa
-      - uses: actions/download-artifact@v4
-        with: { name: conciselang-source, path: src-tmp/ }
-      - run: cp src-tmp/AGENTS.md dist-pwa/AGENTS.md && rm -rf src-tmp
-      - name: Generate ConciseLang v27 PWA
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Cross-Compile conciselang_c for Android (arm64-v8a)
         run: |
-          touch dist-pwa/.nojekyll
-          cat <<'EOF' > dist-pwa/index.html
-          <!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/>
-          <title>ConciseLang v27 — Live Preview + Axmol C++20</title>
-          <style>*{box-sizing:border-box;margin:0;padding:0}body{background:#0F172A;color:#F8FAFC;font-family:system-ui,sans-serif;padding:12px;display:flex;flex-direction:column;align-items:center;gap:10px}.w{width:min(100%,1040px);display:grid;grid-template-columns:1fr 1fr;gap:10px}@media(max-width:760px){.w{grid-template-columns:1fr}}textarea{width:100%;height:280px;background:#1E293B;color:#F8FAFC;border:1px solid #334155;border-radius:8px;padding:10px;font-family:ui-monospace,monospace}#p{width:100%;height:280px;background:#0B1220;border:1px solid #334155;border-radius:8px;overflow:hidden;touch-action:none}canvas{width:100%;height:100%;display:block}button{background:#F59E0B;color:#0F172A;border:none;border-radius:6px;padding:7px 14px;font-weight:600;cursor:pointer}</style></head>
-          <body><h2>ConciseLang v27</h2><div style="display:flex;gap:8px"><button onclick="startPreview()">▶ Run Live</button><button style="background:#38BDF8" onclick="stopPreview()">■ Stop</button></div>
-          <div class="w"><textarea id="cl-editor" spellcheck="false">let score = 0
-          player = entity("cube", color.sky, vec3(-2, 0, 0))
-          coin = circle(color.amber, vec2(3, 0), 18)
-          text(hud, "Score: {score}", vec2(0, 3))
-          on_update:
-            if held("d"):
-              move(player, vec3(5 * dt, 0, 0))
-            end
-            if held("a"):
-              move(player, vec3(-5 * dt, 0, 0))
-            end
-            if touch:
-              move(player, vec3(5 * dt, 0, 0))
-            end
-            on_collide(player, coin):
-              score += 1
-              sfx("coin")
-              set_text(hud, "Score: {score}")
-              set_pos(coin, vec2(-4, 0))
-            end
-          end</textarea><div id="p"><canvas id="preview"></canvas></div></div>
-          <script>
-          const ed=document.getElementById("cl-editor"),cv=document.getElementById("preview"),ctx=cv.getContext("2d");let raf=null,lt=0,ac=null,touch=false;const ks={};
-          window.onkeydown=e=>ks[e.key.toLowerCase()]=true;window.onkeyup=e=>ks[e.key.toLowerCase()]=false;
-          cv.onpointerdown=()=>touch=true;window.onpointerup=()=>touch=false;
-          const ch=c=>({"color.red":"#EF4444","color.green":"#10B981","color.amber":"#F59E0B","color.white":"#F8FAFC","color.sky":"#38BDF8"}[c]||"#38BDF8");
-          function synth(w,f0,f1,d,v){try{if(!ac)ac=new(window.AudioContext||window.webkitAudioContext)();if(ac.state==="suspended")ac.resume();const n=ac.currentTime,g=ac.createGain();g.gain.setValueAtTime(v*.4,n);g.gain.linearRampToValueAtTime(.001,n+d);g.connect(ac.destination);const o=ac.createOscillator();o.type=w==="square"||w==="triangle"?w:"sine";o.frequency.setValueAtTime(f0,n);o.frequency.linearRampToValueAtTime(f1,n+d);o.connect(g);o.start(n);o.stop(n+d)}catch{}}
-          function stopPreview(){if(raf)cancelAnimationFrame(raf);raf=null}
-          function startPreview(){stopPreview();cv.width=cv.clientWidth||480;cv.height=cv.clientHeight||280;const V={},E={},L={},U=[];let iu=false;
-          for(const r of ed.value.split("\n")){const t=r.trim();if(!t||t[0]==="#")continue;if(t==="on_update:"){iu=true;continue}if(iu){U.push(t);continue}let m;
-          if(m=t.match(/^let\s+(\w+)\s*=\s*(.+)$/))V[m[1]]=+m[2]||0;
-          else if(m=t.match(/^(\w+)\s*=\s*entity\("(\w+)",\s*(color\.\w+),\s*vec3\(([^,]+),([^,]+),([^)]+)\)\)/))E[m[1]]={s:m[2],c:ch(m[3]),x:+m[4],y:+m[5],w:44,h:44};
-          else if(m=t.match(/^(\w+)\s*=\s*circle\((color\.\w+),\s*vec2\(([^,]+),([^)]+)\),\s*([^)]+)\)/))E[m[1]]={s:"circle",c:ch(m[2]),x:+m[3],y:+m[4],w:+m[5]*2,h:+m[5]*2};
-          else if(m=t.match(/^text\((\w+),\s*"([^"]*)",\s*vec2\(([^,]+),([^)]+)\)\)/))L[m[1]]={tpl:m[2],x:+m[3],y:+m[4]}}
-          lt=performance.now();const col=(a,b)=>E[a]&&E[b]&&Math.abs(E[a].x-E[b].x)*80<E[a].w+E[b].w&&Math.abs(E[a].y-E[b].y)*80<E[a].h+E[b].h;
-          const ev=(ex,dt)=>{try{return Function("dt",...Object.keys(V),`return(${ex})`)(dt,...Object.values(V))}catch{return 0}};
-          (function tk(now){const dt=Math.min(.05,(now-lt)/1000);lt=now;const st=[true];
-          for(const t of U){if(t==="end"){if(st.length>1)st.pop();continue}let m;
-          if(m=t.match(/^if\s+held\("(\w+)"\):/)){st.push(st.at(-1)&&!!ks[m[1]]);continue}
-          if(t==="if touch:"){st.push(st.at(-1)&&touch);continue}
-          if(m=t.match(/^on_collide\((\w+),\s*(\w+)\):/)){st.push(st.at(-1)&&col(m[1],m[2]));continue}
-          if(!st.at(-1))continue;
-          if((m=t.match(/^move\((\w+),\s*vec3\(([^,]+),([^,]+),([^)]+)\)\)/))&&E[m[1]]){E[m[1]].x+=ev(m[2],dt);E[m[1]].y+=ev(m[3],dt)}
-          else if((m=t.match(/^set_pos\((\w+),\s*vec2\(([^,]+),([^)]+)\)\)/))&&E[m[1]]){E[m[1]].x=ev(m[2],dt);E[m[1]].y=ev(m[3],dt)}
-          else if((m=t.match(/^set_text\((\w+),\s*"([^"]*)"\)/))&&L[m[1]])L[m[1]].tpl=m[2];
-          else if(m=t.match(/^sfx\("(\w+)"\)/))synth("sine",880,1320,.12,.35);
-          else if(m=t.match(/^(\w+)\s*\+=\s*(.+)$/))V[m[1]]=(V[m[1]]||0)+ev(m[2],dt)}
-          ctx.fillStyle="#0F172A";ctx.fillRect(0,0,cv.width,cv.height);const cx=cv.width/2,cy=cv.height/2;
-          for(const e of Object.values(E)){ctx.fillStyle=e.c;if(e.s==="circle"){ctx.beginPath();ctx.arc(cx+e.x*40,cy-e.y*40,e.w/2,0,6.283);ctx.fill()}else ctx.fillRect(cx+e.x*40-e.w/2,cy-e.y*40-e.h/2,e.w,e.h)}
-          ctx.fillStyle="#F8FAFC";ctx.font="600 18px system-ui";ctx.textAlign="center";
-          for(const l of Object.values(L))ctx.fillText(l.tpl.replace(/\{(\w+)\}/g,(_,k)=>Math.floor(V[k]||0)),cx+l.x*40,cy-l.y*40);
-          raf=requestAnimationFrame(tk)})(lt)}
-          </script></body></html>
-          EOF
-      - uses: actions/upload-pages-artifact@v3
-        with: { path: dist-pwa/ }
-      - id: deployment
-        uses: actions/deploy-pages@v4
+          NDK="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-$(ls -d ${ANDROID_HOME}/ndk/* | sort -V | tail -n 1)}}"
+          echo "Using NDK: $NDK"
+
+          cmake -B build-android \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-24 \
+            -DCMAKE_BUILD_TYPE=Release
+
+          cmake --build build-android --config Release
+          ls -lh build-android/conciselang_c
+
+      - name: Upload Android Binary (arm64-v8a)
+        uses: actions/upload-artifact@v4
+        with:
+          name: conciselang_c-android-arm64
+          path: build-android/conciselang_c
