@@ -357,6 +357,14 @@ jobs:
           "$BIN" examples/main.cl out
           ls -la out/
 
+      - name: Upload Platform Binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: conciselang_c-${{ matrix.os }}
+          path: |
+            build/**/conciselang_c
+            build/**/conciselang_c.exe
+
   build-android-cli:
     needs: init-and-build
     runs-on: ubuntu-latest
@@ -395,3 +403,29 @@ jobs:
         with:
           name: conciselang_c-android-arm64
           path: build-android/conciselang_c
+
+  export-releases:
+    needs: [verify-cross-platform, build-android-cli]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Built Binaries
+        uses: actions/download-artifact@v4
+        with:
+          path: release-files
+
+      - name: Flatten & Prepare Direct Downloads
+        run: |
+          mkdir -p dist
+          find release-files -type f -exec cp {} dist/ \;
+          ls -lh dist/
+
+      - name: Publish Unzipped Apps to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: "ConciseLang — Direct App Builds"
+          body: "Built automatically from the ConciseLang template repo. Download and run directly—no ZIPs."
+          files: dist/*
+          make_latest: true
